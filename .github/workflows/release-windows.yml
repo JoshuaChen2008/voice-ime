@@ -195,7 +195,7 @@ jobs:
         if: steps.meta.outputs.skip_build != 'true'
         uses: actions/setup-node@v4
         with:
-          node-version: lts/*
+          node-version: '22'
 
       - name: Setup Bun (pinned to upstream package.json)
         if: steps.meta.outputs.skip_build != 'true'

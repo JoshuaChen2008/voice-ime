@@ -209,9 +209,11 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Setup Rust stable
+      - name: Setup Rust (pinned 1.97.1 for ort-sys OUT_DIR compatibility)
         if: steps.meta.outputs.skip_build != 'true'
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.97.1'
 
       - name: Rust cache
         if: steps.meta.outputs.skip_build != 'true'

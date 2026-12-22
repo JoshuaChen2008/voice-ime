@@ -1,0 +1,145 @@
+import type { Result } from 'wellcrafted/result';
+import { defineMutation, defineQuery, queryClient } from '$lib/query/client';
+import { services } from '$lib/services';
+import {
+	createExtractor,
+	type ExtractOptions,
+	resolveExtractorModel,
+} from '$lib/services/isomorphic/dictionary/extractor';
+import { settings } from '$lib/stores/settings.svelte';
+
+const storage = services.dictionary;
+const extractor = createExtractor(
+	storage,
+	async () => {
+		const recordings = await services.db.recordings.getAll();
+		if (recordings.error) throw recordings.error;
+		return {
+			recordings: recordings.data,
+			async getRuns() {
+				const runs = await services.db.runs.getAll();
+				if (runs.error) throw runs.error;
+				return runs.data;
+			},
+		};
+	},
+	async ({ settings: options, systemPrompt, userPrompt }) => {
+		const selected = settings.value['transformations.selectedTransformationId'];
+		let transformationModel = '';
+		if (!options.extractorModel.trim() && selected) {
+			const { data } = await services.db.transformations.getById(selected);
+			const custom = data?.steps.find(
+				(step) =>
+					step.type === 'prompt_transform' &&
+					step['prompt_transform.inference.provider'] === 'Custom',
+			);
+			transformationModel =
+				custom?.['prompt_transform.inference.provider.Custom.model']?.trim() ??
+				'';
+		}
+		const response = await services.completions.custom.complete({
+			model: resolveExtractorModel(options.extractorModel, transformationModel),
+			baseUrl:
+				options.extractorBaseUrl.trim() ||
+				settings.value['completion.custom.baseUrl'].trim(),
+			apiKey: settings.value['apiKeys.custom'],
+			systemPrompt,
+			userPrompt,
+		});
+		if (response.error) throw response.error;
+		return response.data;
+	},
+);
+
+function refresh() {
+	return queryClient.invalidateQueries({ queryKey: ['dictionary'] });
+}
+
+function mutation<T, U>(
+	name: string,
+	action: (input: T) => Promise<Result<U, Error>>,
+) {
+	return defineMutation({
+		mutationKey: ['dictionary', name],
+		mutationFn: async (input: T) => {
+			const result = await action(input);
+			await refresh();
+			return result;
+		},
+	});
+}
+
+export const dictionary = {
+	load: defineQuery({
+		queryKey: ['dictionary', 'store'],
+		queryFn: storage.load,
+	}),
+	loadExtractorState: defineQuery({
+		queryKey: ['dictionary', 'state'],
+		queryFn: storage.loadExtractorState,
+	}),
+	save: mutation('save', storage.save),
+	saveExtractorState: mutation(
+		'saveExtractorState',
+		storage.saveExtractorState,
+	),
+	upsertEntry: mutation('upsertEntry', storage.upsertEntry),
+	updateEntry: mutation('updateEntry', storage.updateEntry),
+	deleteEntry: mutation('deleteEntry', storage.deleteEntry),
+	toggleEntry: mutation('toggleEntry', storage.toggleEntry),
+	togglePin: mutation('togglePin', storage.togglePin),
+	unblockTerm: mutation('unblockTerm', storage.unblockTerm),
+	updateSettings: mutation(
+		'updateSettings',
+		async (patch: Parameters<typeof storage.updateSettings>[0]) => {
+			const result = await storage.updateSettings(patch);
+			scheduleIdleCheck();
+			return result;
+		},
+	),
+	recordHits: mutation('recordHits', storage.recordHits),
+	extractFromHistory: mutation(
+		'extractFromHistory',
+		(options: ExtractOptions) => extractor.extractFromHistory(options),
+	),
+	consolidateDictionary: mutation('consolidateDictionary', (_input: void) =>
+		extractor.consolidateDictionary(),
+	),
+};
+
+// Re-arm after a recording, settings change or full batch. No periodic history scans.
+let idle = false;
+let pipelines = 0;
+let timer: ReturnType<typeof setTimeout> | undefined;
+let generation = 0;
+function scheduleIdleCheck() {
+	clearTimeout(timer);
+	const current = ++generation;
+	if (!idle || pipelines) return;
+	const stillIdle = () => current === generation && idle && !pipelines;
+	timer = setTimeout(async () => {
+		if (!stillIdle()) return;
+		if (extractor.busy) return scheduleIdleCheck();
+		const result = await extractor.extractFromHistory(
+			{ mode: 'incremental' },
+			stillIdle,
+		);
+		if (result.error || result.data.scannedCount) await refresh();
+		if (result.error) console.warn('Background dictionary extraction failed.');
+		if (stillIdle() && result.data?.scannedCount === 100) scheduleIdleCheck();
+	}, 30_000);
+}
+
+export function setDictionaryIdle(value: boolean) {
+	idle = value;
+	scheduleIdleCheck();
+}
+
+export function trackRecordingPipeline<T>(pipeline: Promise<T>) {
+	pipelines++;
+	scheduleIdleCheck();
+	return pipeline.finally(() => {
+		pipelines--;
+		scheduleIdleCheck();
+	});
+}

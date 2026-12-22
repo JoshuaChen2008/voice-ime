@@ -1,0 +1,42 @@
+name: Feature Request
+description: Suggest an improvement or new capability for voice-ime
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Feature Area
+      options:
+        - Local ASR & Models
+        - Desktop UI / Floating Overlay / Tray
+        - Hotkeys / IME / Paste Behavior
+        - Personal Hotword Dictionary & Transformations
+        - Auto-Updater / Installer / Scripts
+        - Documentation / Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Friction Point
+      description: What workflow problem or limitation are you running into today?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe how you would like this to behave.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Any workarounds or alternative approaches you have tried or thought about.
+    validations:
+      required: false

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a Security Vulnerability (Private)
+    url: https://github.com/JoshuaChen2008/voice-ime/security/advisories/new
+    about: Please report security or privacy vulnerabilities privately instead of opening a public issue.
+  - name: Upstream Whispering (EpicenterHQ/epicenter)
+    url: https://github.com/EpicenterHQ/epicenter/issues
+    about: Report issues that reproduce on unmodified upstream Whispering.

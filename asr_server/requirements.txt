@@ -1,0 +1,25 @@
+# voice-ime local ASR server Python dependencies (Python 3.12, Windows x64)
+#
+# Recommended setup with NVIDIA CUDA 12 GPU (pulls the 260 MB transcribe-cpp CUDA 12 wheel from
+# Handy Computer's GitHub Release because PyPI only hosts a 0.0.0 placeholder above its 100 MB cap;
+# CUDA 12 runtime wheels are fetched automatically from PyPI — no PyTorch or nvcc needed):
+#   # Non-D: PCs (portable default discovered automatically by voice-ime):
+#   python -m venv "%LOCALAPPDATA%\com.bradenwong.whispering\asr-venv"
+#   "%LOCALAPPDATA%\com.bradenwong.whispering\asr-venv\Scripts\python.exe" -m pip install -r asr_server/requirements.txt
+#
+#   # Or with uv (faster):
+#   uv venv "%LOCALAPPDATA%\com.bradenwong.whispering\asr-venv" --python 3.12
+#   uv pip install --python "%LOCALAPPDATA%\com.bradenwong.whispering\asr-venv\Scripts\python.exe" -r asr_server/requirements.txt
+#
+#   # Legacy D:\Whispering layout users: replace the venv path above with D:\Whispering\asr-venv
+#
+# CPU-only fallback (omit the [cu12] extra):
+#   pip install "fastapi>=0.115.0" "uvicorn>=0.32.0" "python-multipart>=0.0.20" "numpy>=2.0.0" "transcribe-cpp==0.6.0"
+
+--find-links https://github.com/handy-computer/transcribe.cpp/releases/expanded_assets/v0.6.0
+fastapi>=0.115.0
+uvicorn>=0.32.0
+python-multipart>=0.0.20
+numpy>=2.0.0
+transcribe-cpp[cu12]==0.6.0
+transcribe-cpp-native-cu12 @ https://github.com/handy-computer/transcribe.cpp/releases/download/v0.6.0/transcribe_cpp_native_cu12-0.6.0-py3-none-win_amd64.whl ; sys_platform == 'win32'

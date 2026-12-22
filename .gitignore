@@ -1,0 +1,43 @@
+# OS / Editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Secrets & local config
+.env
+.env.*
+!.env.example
+config.local.*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Node / Rust / Tauri
+node_modules/
+dist/
+build/
+target/
+*.log
+
+# Model weights, caches & user data
+models/
+cache/
+hf_cache/
+data/
+*.db
+*.db-wal
+*.db-shm
+*.wav
+*.mp3
+*.flac
+*.onnx
+*.safetensors
+*.gguf
+*.bin

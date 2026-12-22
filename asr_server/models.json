@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "default_model": "qwen3-asr-1.7b",
+  "mirrors": {
+    "huggingface": "https://huggingface.co",
+    "hf-mirror": "https://hf-mirror.com"
+  },
+  "models": [
+    {
+      "id": "qwen3-asr-1.7b",
+      "aliases": [
+        "qwen3-asr",
+        "qwen3",
+        "Qwen3-ASR-1.7B-Q8_0"
+      ],
+      "display_name": "Qwen3-ASR 1.7B (Q8_0)",
+      "description": "Recommended default for Chinese and ZH+EN code-switching; supports hotword vocabulary and context_prompt biasing.",
+      "filename": "Qwen3-ASR-1.7B-Q8_0.gguf",
+      "repo": "handy-computer/Qwen3-ASR-1.7B-gguf",
+      "upstream": "Qwen/Qwen3-ASR-1.7B",
+      "license": "Apache-2.0",
+      "quantization": "Q8_0",
+      "size_bytes": 2185030624,
+      "sha256": "9a0d81792dfea2d5f278b8a63deb3ea6e02139ce42c2301f32ea19c4f77526b7",
+      "hf_path": "Qwen3-ASR-1.7B-Q8_0.gguf",
+      "recommended": true
+    },
+    {
+      "id": "cohere-transcribe-2.0",
+      "aliases": [
+        "cohere-2.0",
+        "cohere",
+        "cohere-transcribe-2.0-Q8_0"
+      ],
+      "display_name": "Cohere Transcribe 2.0 (Q8_0)",
+      "description": "Multilingual alternative (14 languages) with built-in long-form transcription.",
+      "filename": "cohere-transcribe-2.0-Q8_0.gguf",
+      "repo": "handy-computer/cohere-transcribe-2.0-gguf",
+      "upstream": "CohereLabs/cohere-transcribe-2.0",
+      "license": "Apache-2.0",
+      "quantization": "Q8_0",
+      "size_bytes": 2352361856,
+      "sha256": "5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca",
+      "hf_path": "cohere-transcribe-2.0-Q8_0.gguf",
+      "recommended": false
+    }
+  ]
+}

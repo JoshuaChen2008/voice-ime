@@ -1,0 +1,91 @@
+name: Bug Report
+description: Report a bug in voice-ime (Windows client, local ASR server, hotkeys, or auto-updater)
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue!
+        **Privacy reminder**: Please redact any API keys, custom gateway tokens, authorization headers, or private audio/transcripts before submitting logs.
+
+  - type: input
+    id: version
+    attributes:
+      label: voice-ime Version
+      description: Version shown in Settings -> General (e.g. `v7.12.0`) or git commit SHA.
+      placeholder: "v7.12.0"
+    validations:
+      required: true
+
+  - type: input
+    id: windows_version
+    attributes:
+      label: Windows Version & GPU
+      description: Windows 11 build and GPU (if using local CUDA ASR).
+      placeholder: "Windows 11 24H2 / RTX 4070 Laptop"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: asr_backend
+    attributes:
+      label: ASR Backend
+      options:
+        - Local Qwen3-ASR 1.7B (Q8_0)
+        - Local Cohere Transcribe 2.0 (Q8_0)
+        - Remote / Custom Speaches server
+        - Cloud ASR (OpenAI / Groq / ElevenLabs / etc.)
+        - Not applicable
+    validations:
+      required: true
+
+  - type: dropdown
+    id: post_processing
+    attributes:
+      label: Post-Processing / Dictionary
+      options:
+        - None (raw transcript)
+        - DeepSeek / Custom OpenAI-compatible Transformation
+        - Other Cloud LLM Transformation
+        - Personal Hotword Dictionary (/dictionary)
+    validations:
+      required: false
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What Happened vs. Expected Behavior
+      description: Clearly describe the problem and what you expected to happen.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro_steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open voice-ime ...
+        2. Press hotkey ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Logs (Redacted)
+      description: Paste any relevant Notification Log, DevTools console, or local ASR log lines (remove all keys/tokens/private text).
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Pre-submission Checks
+      options:
+        - label: I searched existing issues to make sure this is not a duplicate.
+          required: true
+        - label: I redacted all API keys, tokens, and private personal data from my report and logs.
+          required: true

@@ -1,0 +1,5 @@
+# Ensure unified diff patches and shell scripts always use LF even on Windows
+# when global core.autocrlf=true. Patch context lines begin with a literal space
+# (including blank lines and lines indented with tabs), so suppress false warnings.
+*.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab
+*.sh text eol=lf

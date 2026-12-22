@@ -1,0 +1,272 @@
+name: CI (Windows)
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  ci-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Configure Git LF line endings (disable core.autocrlf)
+        run: |
+          $ErrorActionPreference = "Stop"
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+          Write-Host "Configured global Git core.autocrlf=false and core.eol=lf"
+
+      - name: Checkout voice-ime
+        uses: actions/checkout@v4
+
+      - name: Checkout upstream EpicenterHQ/epicenter (pinned v7.11.0)
+        uses: actions/checkout@v4
+        with:
+          repository: EpicenterHQ/epicenter
+          # Tag v7.11.0 full commit SHA
+          ref: a6b15c28db9076742d7ae7014f8ec9f97aa615d1
+          path: _epicenter
+          fetch-depth: 1
+
+      - name: Verify compliance files, apply LF patch, and stage asr_server resources
+        run: |
+          $ErrorActionPreference = "Stop"
+          $repoRoot = (Get-Location).Path
+          $epicenterDir = Join-Path $repoRoot "_epicenter"
+          $appDir = Join-Path $epicenterDir "apps\whispering"
+          $l10nDir = Join-Path $repoRoot "whispering-l10n"
+
+          # 1. Verify AGPLv3 LICENSE, THIRD_PARTY_NOTICES.md, and asr_server/requirements.txt exist
+          foreach ($reqFile in @("LICENSE", "THIRD_PARTY_NOTICES.md", "asr_server\requirements.txt")) {
+            $reqPath = Join-Path $repoRoot $reqFile
+            if (-not (Test-Path -LiteralPath $reqPath) -or (Get-Item -LiteralPath $reqPath).Length -eq 0) {
+              throw "Required file missing or empty: $reqFile"
+            }
+          }
+
+          # 2. Copy runtime zh-CN dictionary and all added custom files
+          $i18nDir = Join-Path $appDir "src\lib\i18n"
+          New-Item -ItemType Directory -Force -Path $i18nDir | Out-Null
+          Copy-Item -Force (Join-Path $l10nDir "zh-cn.ts") (Join-Path $i18nDir "zh-cn.ts")
+
+          $extraFiles = Join-Path $l10nDir "files"
+          if (Test-Path -LiteralPath $extraFiles) {
+            Copy-Item -Recurse -Force (Join-Path $extraFiles "*") $appDir
+          }
+
+          # 3. Enforce strict LF line endings on whispering-l10n/upstream.patch and apply cleanly
+          $patchPath = Join-Path $l10nDir "upstream.patch"
+          if (-not (Test-Path -LiteralPath $patchPath)) {
+            throw "Required patch file not found: $patchPath"
+          }
+          $patchBytes = [System.IO.File]::ReadAllBytes($patchPath)
+          if ($patchBytes.Length -eq 0) {
+            throw "Patch file is empty: $patchPath"
+          }
+          for ($i = 0; $i -lt ($patchBytes.Length - 1); $i++) {
+            if ($patchBytes[$i] -eq 13 -and $patchBytes[$i + 1] -eq 10) {
+              throw "whispering-l10n/upstream.patch contains CRLF line endings. Normalize it to LF and enforce via .gitattributes."
+            }
+          }
+
+          git -C $epicenterDir config core.autocrlf false
+          if ($LASTEXITCODE -ne 0) { throw "Failed configuring core.autocrlf in _epicenter" }
+
+          git -C $epicenterDir apply --check $patchPath
+          if ($LASTEXITCODE -ne 0) {
+            throw "upstream.patch failed git apply --check against EpicenterHQ/epicenter v7.11.0."
+          }
+          git -C $epicenterDir apply $patchPath
+          if ($LASTEXITCODE -ne 0) {
+            throw "Failed applying upstream.patch."
+          }
+
+          # 4. Stage bundled asr_server resources required by tauri_build::build()
+          $asrResDir = Join-Path $appDir "src-tauri\resources\asr_server"
+          New-Item -ItemType Directory -Force -Path $asrResDir | Out-Null
+          Copy-Item -Force (Join-Path $repoRoot "asr_server\server.py") (Join-Path $asrResDir "server.py")
+          Copy-Item -Force (Join-Path $repoRoot "asr_server\models.json") (Join-Path $asrResDir "models.json")
+
+          # 5. Guardrails: verify tauri.conf.json updater pubkey/endpoint and non-upstream branding
+          $confPath = Join-Path $appDir "src-tauri\tauri.conf.json"
+          $confObj = Get-Content -LiteralPath $confPath -Raw -Encoding utf8 | ConvertFrom-Json
+          $pubkey = [string]$confObj.plugins.updater.pubkey
+          if ([string]::IsNullOrWhiteSpace($pubkey)) {
+            throw "tauri.conf.json plugins.updater.pubkey is empty."
+          }
+          $decodedPubkey = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($pubkey))
+          if ($decodedPubkey -notmatch '^untrusted comment: minisign public key: [0-9A-F]{16}\r?\nRW[A-Za-z0-9+/=]+\r?$') {
+            throw "tauri.conf.json plugins.updater.pubkey is not a valid Base64-encoded minisign public key."
+          }
+          if ($decodedPubkey.Contains("50C15F12E8D7840A")) {
+            throw "tauri.conf.json still contains upstream Braden Wong pubkey!"
+          }
+          if ($decodedPubkey.Contains("434EEC8A9F132918")) {
+            throw "tauri.conf.json still contains broken @tauri-apps/cli 2.9.6 pubkey (434EEC8A9F132918)!"
+          }
+          $endpoints = @($confObj.plugins.updater.endpoints) -join ","
+          if ($endpoints -notmatch "JoshuaChen2008/voice-ime/releases/latest/download/latest\.json" -or $endpoints -match "EpicenterHQ/epicenter") {
+            throw "tauri.conf.json updater endpoints invalid: $endpoints"
+          }
+          if (-not [bool]$confObj.bundle.createUpdaterArtifacts) {
+            throw "tauri.conf.json bundle.createUpdaterArtifacts must be true."
+          }
+          $publisher = [string]$confObj.bundle.publisher
+          $homepage = [string]$confObj.bundle.homepage
+          if ([string]::IsNullOrWhiteSpace($publisher) -or $publisher -match 'Braden Wong') {
+            throw "tauri.conf.json bundle.publisher must not impersonate upstream Braden Wong (got '$publisher')."
+          }
+          if ([string]::IsNullOrWhiteSpace($homepage) -or $homepage -match 'whispering\.epicenter\.so' -or $homepage -notmatch 'JoshuaChen2008/voice-ime') {
+            throw "tauri.conf.json bundle.homepage must point to JoshuaChen2008/voice-ime (got '$homepage')."
+          }
+
+          Write-Host "Overlay applied, resources staged, and tauri.conf.json updater + branding guardrails passed."
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+
+      - name: Setup Bun (pinned to upstream package.json)
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: "_epicenter/package.json"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: _epicenter/apps/whispering/src-tauri -> target
+
+      - name: Install JS workspace dependencies
+        working-directory: _epicenter
+        run: bun install
+
+      - name: Run Svelte check, production frontend build, Bun tests, and Cargo tests
+        run: |
+          $ErrorActionPreference = "Stop"
+          $appDir = Join-Path (Get-Location).Path "_epicenter\apps\whispering"
+
+          Push-Location $appDir
+          try {
+            Write-Host "==> bun run check"
+            bun run check
+            if ($LASTEXITCODE -ne 0) { throw "bun run check failed" }
+
+            Write-Host "==> bun run build"
+            bun run build
+            if ($LASTEXITCODE -ne 0) { throw "bun run build failed" }
+
+            Write-Host "==> bun test"
+            bun test
+            if ($LASTEXITCODE -ne 0) { throw "bun test failed" }
+
+            Write-Host "==> cargo test"
+            cargo test --manifest-path src-tauri\Cargo.toml
+            if ($LASTEXITCODE -ne 0) { throw "cargo test failed" }
+          } finally {
+            Pop-Location
+          }
+
+      - name: Validate models.json, server.py, stubbed ASR unit tests, and PowerShell AST
+        run: |
+          $ErrorActionPreference = "Stop"
+          $repoRoot = (Get-Location).Path
+
+          Write-Host "==> Validate asr_server/models.json"
+          $manifestPath = Join-Path $repoRoot "asr_server\models.json"
+          $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding utf8 | ConvertFrom-Json
+          if ([int]$manifest.schema_version -lt 1) {
+            throw "models.json schema_version must be >= 1"
+          }
+          $models = @($manifest.models)
+          if ($models.Count -eq 0) {
+            throw "models.json must define at least one model"
+          }
+          $modelIds = @()
+          foreach ($m in $models) {
+            if ([string]::IsNullOrWhiteSpace([string]$m.id) -or [string]::IsNullOrWhiteSpace([string]$m.filename) -or [string]::IsNullOrWhiteSpace([string]$m.repo)) {
+              throw "models.json entry missing required id/filename/repo"
+            }
+            if ([int64]$m.size_bytes -le 0) {
+              throw "models.json entry '$($m.id)' has invalid size_bytes"
+            }
+            if ([string]$m.sha256 -notmatch '^[0-9a-fA-F]{64}$') {
+              throw "models.json entry '$($m.id)' has invalid sha256"
+            }
+            $modelIds += [string]$m.id
+          }
+          if ($modelIds -notcontains [string]$manifest.default_model) {
+            throw "models.json default_model '$($manifest.default_model)' not found in models list"
+          }
+
+          Write-Host "==> Validate asr_server/server.py syntax"
+          python -m py_compile (Join-Path $repoRoot "asr_server\server.py")
+          if ($LASTEXITCODE -ne 0) { throw "py_compile failed for asr_server/server.py" }
+
+          Write-Host "==> Run stubbed asr_server/test_server.py concurrency & HTTP integration tests"
+          python -m pip install --disable-pip-version-check --quiet fastapi uvicorn python-multipart numpy
+          if ($LASTEXITCODE -ne 0) { throw "Failed installing lightweight Python ASR test dependencies" }
+
+          $asrDir = Join-Path $repoRoot "asr_server"
+          $pyRunner = @"
+          import shutil, sys, types, unittest
+          sys.path.insert(0, sys.argv[1])
+          stub = types.ModuleType("transcribe_cpp")
+          stub.Model = object
+          stub.backends = lambda: []
+          sys.modules["transcribe_cpp"] = stub
+          import test_server
+          loader = unittest.TestLoader()
+          if shutil.which("ffmpeg"):
+              suite = loader.loadTestsFromModule(test_server)
+          else:
+              suite = unittest.TestSuite([
+                  loader.loadTestsFromTestCase(test_server.ModelManagerConcurrencyTests),
+                  loader.loadTestsFromTestCase(test_server.HttpApiIntegrationTests),
+                  loader.loadTestsFromName("test_empty_wav_data_chunk_handled_without_ffmpeg", test_server.WavDecodeTests),
+              ])
+          res = unittest.TextTestRunner(verbosity=2).run(suite)
+          sys.exit(0 if res.wasSuccessful() else 1)
+          "@
+          $pyRunner | python - $asrDir
+          if ($LASTEXITCODE -ne 0) { throw "Stubbed asr_server/test_server.py tests failed" }
+
+          Write-Host "==> Validate PowerShell AST syntax"
+          $psFiles = @()
+          $psFiles += @(Get-ChildItem -Path (Join-Path $repoRoot "scripts\*.ps1"))
+          $psFiles += Get-Item -LiteralPath (Join-Path $repoRoot "whispering-l10n\apply-and-build.ps1")
+          $startAsr = Join-Path $repoRoot "asr_server\start-asr.ps1"
+          if (Test-Path -LiteralPath $startAsr) {
+            $psFiles += Get-Item -LiteralPath $startAsr
+          }
+
+          foreach ($psFile in $psFiles) {
+            $tokens = $null
+            $errs = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($psFile.FullName, [ref]$tokens, [ref]$errs)
+            if ($errs.Count -gt 0) {
+              throw "PowerShell syntax error in $($psFile.FullName): $($errs[0].Message)"
+            }
+            Write-Host "  AST OK: $($psFile.Name)"
+          }

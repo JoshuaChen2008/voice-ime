@@ -381,7 +381,7 @@ if (-not (Test-Path -LiteralPath $reqPath)) {
 } else {
     $reqText = Get-Content -LiteralPath $reqPath -Raw -Encoding UTF8
     $missingDeps = @()
-    foreach ($dep in @("fastapi", "uvicorn", "python-multipart", "numpy", "transcribe-cpp")) {
+    foreach ($dep in @("fastapi", "uvicorn", "python-multipart", "numpy", "websockets", "transcribe-cpp")) {
         if ($reqText -notmatch ("(?im)^\s*" + [regex]::Escape($dep) + "\b")) {
             $missingDeps += $dep
         }
@@ -389,31 +389,32 @@ if (-not (Test-Path -LiteralPath $reqPath)) {
     if ($missingDeps.Count -gt 0) {
         Write-CheckFail "asr_server/requirements.txt" "missing required dependency line(s): $($missingDeps -join ', ')"
     } else {
-        Write-CheckPass "asr_server/requirements.txt" "present with FastAPI, Uvicorn, python-multipart, NumPy, and transcribe-cpp"
+        Write-CheckPass "asr_server/requirements.txt" "present with FastAPI, Uvicorn, python-multipart, NumPy, websockets, and transcribe-cpp"
     }
 }
 
 # ---------------------------------------------------------------------------
-# 6. asr_server/server.py syntax check (py_compile to temp path, no repo clutter)
+# 6. asr_server/{server,live_asr}.py syntax check (py_compile to temp path, no repo clutter)
 # ---------------------------------------------------------------------------
-$serverPyPath = Join-Path (Join-Path $repoRoot "asr_server") "server.py"
-if (-not (Test-Path -LiteralPath $serverPyPath)) {
-    Write-CheckFail "asr_server/server.py" "missing at $serverPyPath"
-} else {
-    $pyInfo = Find-PythonCommand -ExplicitPath $PythonExe
-    if ($null -eq $pyInfo) {
-        Write-CheckWarn "asr_server/server.py syntax" "Python not found on PATH; skipped py_compile"
+$pyInfo = Find-PythonCommand -ExplicitPath $PythonExe
+foreach ($pyRel in @("asr_server\server.py", "asr_server\live_asr.py")) {
+    $pyFullPath = Join-Path $repoRoot $pyRel
+    $pyLabel = $pyRel -replace "\\", "/"
+    if (-not (Test-Path -LiteralPath $pyFullPath)) {
+        Write-CheckFail $pyLabel "missing at $pyFullPath"
+    } elseif ($null -eq $pyInfo) {
+        Write-CheckWarn "$pyLabel syntax" "Python not found on PATH; skipped py_compile"
     } else {
         $tmpPyc = Join-Path $env:TEMP ("voice_ime_preflight_" + [Guid]::NewGuid().ToString("N") + ".pyc")
         try {
             $pyArgs = @()
             $pyArgs += $pyInfo.PrefixArgs
-            $pyArgs += @("-c", "import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys.argv[2], doraise=True)", $serverPyPath, $tmpPyc)
+            $pyArgs += @("-c", "import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys.argv[2], doraise=True)", $pyFullPath, $tmpPyc)
             $pyRes = Invoke-NativeCapture -FilePath $pyInfo.Exe -Arguments $pyArgs
             if ($pyRes.ExitCode -ne 0) {
-                Write-CheckFail "asr_server/server.py syntax" $pyRes.Text
+                Write-CheckFail "$pyLabel syntax" $pyRes.Text
             } else {
-                Write-CheckPass "asr_server/server.py syntax" "py_compile OK ($($pyInfo.Exe))"
+                Write-CheckPass "$pyLabel syntax" "py_compile OK ($($pyInfo.Exe))"
             }
         } finally {
             if (Test-Path -LiteralPath $tmpPyc) {

@@ -132,7 +132,7 @@ git -C D:\A1\voice-ime push origin v7.12.0
 
 版本号必须严格满足 `vX.Y.Z` 语义化格式且**严格高于上游基底 `7.11.0` 及当前线上版本**。
 
-1. 确保 `main` 已包含最新同步的 `whispering-l10n/`（含 LF `upstream.patch`）、`asr_server/{server.py,models.json,requirements.txt}` 与 [`CHANGELOG.md`](../CHANGELOG.md)。
+1. 确保 `main` 已包含最新同步的 `whispering-l10n/`（含 LF `upstream.patch`）与 `asr_server/{server.py,live_asr.py,models.json,requirements.txt}`。
 2. 运行完整预检：
    ```powershell
    .\scripts\preflight-release.ps1 -CheckGitHub -Tag v7.12.1
@@ -150,10 +150,10 @@ git -C D:\A1\voice-ime push origin v7.12.0
 `.github/workflows/release-windows.yml` 会自动完成以下门禁与签名发版：
 1. 在任何检出前配置 `git config --global core.autocrlf false` 与 `core.eol lf`，杜绝 Windows Runner CRLF 导致补丁失败。
 2. 校验 Tag 格式（`vX.Y.Z` 且 `> 7.11.0`）、`TAURI_SIGNING_PRIVATE_KEY` 非空，并检查重复发布护栏（`push: tags` 若检测到该 Tag 已正式发布且资产齐备则安全跳过）。
-3. 检出固定上游 `EpicenterHQ/epicenter` `v7.11.0`（`a6b15c28db9076742d7ae7014f8ec9f97aa615d1`），应用 LF `whispering-l10n/upstream.patch`，暂存 `asr_server/{server.py,models.json}` 到 Tauri 资源目录。
+3. 检出固定上游 `EpicenterHQ/epicenter` `v7.11.0`（`a6b15c28db9076742d7ae7014f8ec9f97aa615d1`），应用 LF `whispering-l10n/upstream.patch`，暂存 `asr_server/{server.py,live_asr.py,models.json}` 到 Tauri 资源目录。
 4. 使用与上游对齐的 Bun 版本（`bun-version-file: _epicenter/package.json`）安装依赖，并将 `@tauri-apps/cli` 升级至 `>= 2.10.1` 并验证版本。
 5. 将版本号写入 `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`，并执行严格护栏校验（版本号、合法 Minisign 公钥且绝非上游 `50C15F12E8D7840A` 或损坏 `434EEC8A9F132918`、端点指向 `JoshuaChen2008/voice-ime`、`publisher`/`homepage` 归属正确、`createUpdaterArtifacts` 为 `true` 且打包资源存在）。
-6. 执行完整测试与静态检查：`bun run check`、`bun test`、`cargo test`、`models.json` 深度校验、`py_compile asr_server/server.py`、全部 `.ps1` AST 检查，以及 `LICENSE` / `THIRD_PARTY_NOTICES.md` / `asr_server/requirements.txt` 检查。
+6. 执行完整测试与静态检查：`bun run check`、`bun test`、`cargo test`、`models.json` 深度校验、`py_compile asr_server/{server,live_asr}.py`、全部 `.ps1` AST 检查，以及 `LICENSE` / `THIRD_PARTY_NOTICES.md` / `asr_server/requirements.txt` 检查。
 7. 使用 `tauri-apps/tauri-action@v0` 构建并签名 NSIS 安装包，发布 `Whispering_<version>_x64-setup.exe`、`.sig` 与 `latest.json`。
 8. 打包并上传符合 GNU AGPLv3 Section 6(d) 要求的自包含对应源码归档 `voice-ime-<tag>-source.tar.gz`（含完整补丁后的 `_epicenter` 源码与 `asr_server/`、`scripts/`、`whispering-l10n/`、`LICENSE`、`THIRD_PARTY_NOTICES.md`，排除 `.git`/`node_modules`/`target`）。
 
@@ -164,7 +164,7 @@ git -C D:\A1\voice-ime push origin v7.12.0
 ### 首次安装（一次性）
 
 1. 前往 `https://github.com/JoshuaChen2008/voice-ime/releases/latest` 下载并运行 `Whispering_*_x64-setup.exe`（用户级安装，无需管理员权限）。
-2. （如需本地 GPU 语音识别，推荐 NVIDIA CUDA 12）创建本地虚拟环境并安装 [`asr_server/requirements.txt`](../asr_server/requirements.txt)（包含 `fastapi`、`uvicorn`、`python-multipart`、`numpy` 与 `transcribe-cpp[cu12]`）：
+2. （如需本地 GPU 语音识别，推荐 NVIDIA CUDA 12）创建本地虚拟环境并安装 [`asr_server/requirements.txt`](../asr_server/requirements.txt)（包含 `fastapi`、`uvicorn`、`python-multipart`、`numpy`、`websockets` 与 `transcribe-cpp[cu12]`）：
    ```powershell
    # 非 D: 盘便携默认路径（客户端 asr_manager.rs 自动发现；若使用 D:\Whispering 则替换为 D:\Whispering\asr-venv）
    $venvDir = "$env:LOCALAPPDATA\com.bradenwong.whispering\asr-venv"
@@ -172,7 +172,7 @@ git -C D:\A1\voice-ime push origin v7.12.0
    & "$venvDir\Scripts\python.exe" -m pip install -r asr_server\requirements.txt
 
    # CPU-only 回退：
-   # & "$venvDir\Scripts\python.exe" -m pip install fastapi uvicorn python-multipart numpy "transcribe-cpp>=0.6.0"
+   # & "$venvDir\Scripts\python.exe" -m pip install fastapi uvicorn python-multipart numpy "websockets>=13.0" "transcribe-cpp>=0.6.0"
    ```
 3. 使用仓库脚本下载并校验 Apache-2.0 模型（非 `D:` 盘机器默认自动保存至 `%LOCALAPPDATA%\com.bradenwong.whispering\Model`，与客户端自动发现路径完全一致；若本机存在 `D:\Whispering` 则落盘至 `D:\Whispering\Model`）：
    ```powershell

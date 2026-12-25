@@ -13,19 +13,29 @@
 	import { PATHS } from '$lib/constants/paths';
 	import { rpc } from '$lib/query';
 	import {
+		isAutomaticSource,
+		isHistoryAutoSource,
 		normalize,
 		type HotwordEntry,
 	} from '$lib/services/isomorphic/dictionary/schema';
+	import { lastDictation } from '$lib/stores/last-dictation.svelte';
 	import DictionarySettings from './DictionarySettings.svelte';
 	import EntryForm, { categories } from './EntryForm.svelte';
+	import LearningActivityStrip from './LearningActivityStrip.svelte';
 
 	const api = rpc.dictionary;
 	const store = createQuery(() => api.load.options);
 	const extractorState = createQuery(() => api.loadExtractorState.options);
 	const summary = $derived(extractorState.data?.lastRunSummary);
+	const learningEvents = $derived(
+		extractorState.data?.recentLearningEvents ?? [],
+	);
 	const entries = $derived(store.data?.entries ?? []);
 	const enabled = $derived(entries.filter((e) => e.enabled).length);
-	const automatic = $derived(entries.filter((e) => e.source === 'auto').length);
+	const automatic = $derived(
+		entries.filter((e) => isAutomaticSource(e.source)).length,
+	);
+	const hasAutoApply = $derived(entries.some((e) => e.autoApply));
 	const stale = $derived(entries.some((e) => e.staleCandidate));
 	const byTerm = $derived(new Map(entries.map((e) => [normalize(e.term), e])));
 	let search = $state('');
@@ -39,7 +49,9 @@
 			.filter((e) => {
 				if (filter === 'Enabled' && !e.enabled) return false;
 				if (filter === 'Disabled' && e.enabled) return false;
-				if (filter === 'Auto-added' && e.source !== 'auto') return false;
+				if (filter === 'Auto-added' && !isAutomaticSource(e.source))
+					return false;
+				if (filter === 'Auto-apply' && !e.autoApply) return false;
 				if (filter === 'Stale' && stale && !e.staleCandidate) return false;
 				return [e.term, ...e.aliases, e.note].some((s) =>
 					normalize(s).includes(normalize(search)),
@@ -71,6 +83,7 @@
 		const result = await job;
 		notice = result.error ? 'Could not update the dictionary.' : success;
 		if (!stale && filter === 'Stale') filter = 'All';
+		if (!hasAutoApply && filter === 'Auto-apply') filter = 'All';
 		if (result.error)
 			void rpc.notify.error.execute({
 				title: 'Dictionary task failed',
@@ -84,7 +97,7 @@
 	}
 
 	function remove(entry: HotwordEntry) {
-		const block = entry.source === 'auto';
+		const block = isAutomaticSource(entry.source);
 		confirmationDialog.open({
 			title: 'Delete term?',
 			description: block
@@ -100,6 +113,11 @@
 					block ? 'Term deleted and blocked.' : 'Term deleted.',
 				),
 		});
+	}
+
+	function blockById(entryId: string) {
+		const entry = entries.find((e) => e.id === entryId);
+		if (entry) remove(entry);
 	}
 </script>
 
@@ -131,7 +149,7 @@
 						{:else}
 							<span class="text-muted-foreground">Disabled</span>
 						{/if}
-						{#if entry.source === 'auto'}<Button
+						{#if isAutomaticSource(entry.source)}<Button
 								size="icon-xs"
 								variant="ghost"
 								aria-label="Delete and block"
@@ -194,6 +212,14 @@
 				disabled={busy || !entries.length}
 				onclick={() => run('consolidate')}>Consolidate Dictionary</Button
 			>
+			<Button
+				variant="outline"
+				onclick={() => lastDictation.openQuickCorrect()}
+				title={lastDictation.current?.deliveredText ??
+					'Manually teach a correction'}
+			>
+				Correct Last Dictation
+			</Button>
 			{#if busy}<span role="status" class="text-muted-foreground text-sm"
 					>Updating dictionary…</span
 				>{/if}
@@ -223,6 +249,10 @@
 				{@render changedTerms('Updated', summary.updatedTerms)}
 			</section>
 		{/if}
+		<LearningActivityStrip
+			events={learningEvents}
+			onBlockEntry={blockById}
+		/>
 		<EntryForm />
 		{#if notice}<p class="text-sm" role="status">{notice}</p>{/if}
 		<div class="flex flex-wrap items-center gap-3 border-t pt-5">
@@ -234,7 +264,7 @@
 				placeholder="Search terms, aliases or notes"
 			/>
 			<div class="flex flex-wrap gap-1">
-				{#each ['All', 'Enabled', 'Auto-added', 'Disabled', ...(stale ? ['Stale'] : [])] as name}
+				{#each ['All', 'Enabled', 'Auto-added', ...(hasAutoApply ? ['Auto-apply'] : []), 'Disabled', ...(stale ? ['Stale'] : [])] as name}
 					<Button
 						class="rounded-full"
 						size="sm"
@@ -268,12 +298,29 @@
 						<div class="flex flex-wrap items-center gap-1.5">
 							<strong data-no-translate class="break-all">{entry.term}</strong>
 							<Badge variant="outline">{categories[entry.category]}</Badge>
-							{#if entry.source === 'auto'}
+							{#if isHistoryAutoSource(entry.source)}
 								<Badge variant="secondary"
-									><span>Auto</span>
+									><span>History</span>
 									{Math.round(entry.confidence * 100)}%</Badge
 								>
-							{:else}<Badge variant="secondary">Manual entry</Badge>{/if}
+							{:else if entry.source === 'user_edit'}
+								<Badge variant="secondary"
+									><span>Edit-learned</span>
+									({entry.userVotes ?? 1})</Badge
+								>
+							{:else if entry.source === 'agent'}
+								<Badge variant="secondary">Agent</Badge>
+							{:else}
+								<Badge variant="secondary">Manual entry</Badge>
+							{/if}
+							{#if entry.autoApply}
+								<Badge variant="default">Auto-apply</Badge>
+							{/if}
+							{#if (entry.rejections ?? 0) > 0}
+								<Badge variant="outline"
+									><span>Rejected</span> {entry.rejections}×</Badge
+								>
+							{/if}
 							{#if entry.staleCandidate}<Badge variant="outline">Stale</Badge
 								>{/if}
 						</div>
@@ -292,6 +339,19 @@
 								{entry.note}
 							</p>{/if}
 					</div>
+					{#if entry.autoApply}
+						<Button
+							size="sm"
+							variant="ghost"
+							onclick={() =>
+								change(
+									api.disableEntryAutoApply.execute(entry.id),
+									'Auto-apply disabled.',
+								)}
+						>
+							Disable auto-apply
+						</Button>
+					{/if}
 					<div class="text-muted-foreground text-xs tabular-nums">
 						<span>Hits</span>
 						{entry.hitCount}

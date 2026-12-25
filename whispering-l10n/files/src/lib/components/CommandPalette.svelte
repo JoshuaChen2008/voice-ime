@@ -29,6 +29,7 @@
 	import { PATHS } from '$lib/constants/paths';
 	import { desktopRpc, rpc } from '$lib/query';
 	import { settings } from '$lib/stores/settings.svelte';
+	import { lastDictation } from '$lib/stores/last-dictation.svelte';
 	import * as Command from '@epicenter/ui/command';
 	import { createQuery } from '@tanstack/svelte-query';
 	import ArrowUpCircleIcon from '@lucide/svelte/icons/arrow-up-circle';
@@ -268,6 +269,13 @@
 				>
 					<CpuIcon class="size-4 text-muted-foreground" />
 					<span>Unload ASR VRAM</span>
+				</Command.Item>
+				<Command.Item
+					value="quick correct last dictation hotword dictionary fix term 快速 纠正 上次 听写 热词 纠错"
+					onSelect={() => runAndClose(() => lastDictation.openQuickCorrect())}
+				>
+					<BookMarkedIcon class="size-4 text-muted-foreground" />
+					<span>Quick-Correct Last Dictation</span>
 				</Command.Item>
 				<Command.Item
 					value="open data folder explorer recordings directory 打开 数据目录 文件夹"

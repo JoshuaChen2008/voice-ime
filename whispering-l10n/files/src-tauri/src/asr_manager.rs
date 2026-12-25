@@ -53,12 +53,19 @@ fn client() -> Result<Client, String> {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
+struct HealthCapabilities {
+    live_ws: bool,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
 struct Health {
     loaded_model: Option<String>,
     device: Option<String>,
     idle_seconds: Option<f64>,
     idle_unload_seconds: Option<u64>,
     available_models: Vec<String>,
+    capabilities: HealthCapabilities,
 }
 
 #[derive(Debug, Serialize)]
@@ -72,6 +79,7 @@ pub struct AsrStatus {
     idle_seconds: Option<f64>,
     idle_unload_seconds: Option<u64>,
     available_models: Vec<String>,
+    live_ws_supported: bool,
     last_error: Option<String>,
     pid: Option<u32>,
 }
@@ -485,6 +493,7 @@ impl Supervisor {
             idle_seconds: health.idle_seconds,
             idle_unload_seconds: health.idle_unload_seconds,
             available_models: health.available_models,
+            live_ws_supported: health.capabilities.live_ws,
         }
     }
 }
@@ -713,7 +722,7 @@ mod tests {
             for (request, body) in [
                 (
                     "GET /health HTTP/1.1",
-                    r#"{"status":"ok","loaded_model":"test.gguf","available_models":["test.gguf"],"device":"CUDA","idle_seconds":1.25,"idle_unload_seconds":300}"#,
+                    r#"{"status":"ok","loaded_model":"test.gguf","available_models":["test.gguf"],"device":"CUDA","idle_seconds":1.25,"idle_unload_seconds":300,"capabilities":{"live_ws":true}}"#,
                 ),
                 ("POST /v1/unload HTTP/1.1", r#"{"unloaded":true}"#),
                 (
@@ -751,6 +760,7 @@ mod tests {
         assert_eq!(json["idleSeconds"], 1.25);
         assert_eq!(json["idleUnloadSeconds"], 300);
         assert_eq!(json["availableModels"][0], "test.gguf");
+        assert_eq!(json["liveWsSupported"], true);
         assert!(asr_unload_model(url.clone()).await?);
         let standby = asr_get_status(url.clone()).await;
         assert_eq!(standby.state, "running");

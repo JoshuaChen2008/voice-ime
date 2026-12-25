@@ -6,25 +6,37 @@ Only handles speech-to-text; post-processing stays inside Whispering Transformat
 
 from __future__ import annotations
 
+import asyncio
 import functools
+import importlib.util
+import itertools
 import json
 import logging
 import math
 import os
+import queue
 import re
 import struct
 import subprocess
+import sys
 import threading
 import time
+from concurrent.futures import Future
 from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any, Callable
 
 import anyio
 import numpy as np
 import transcribe_cpp
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket
+from fastapi.responses import JSONResponse, PlainTextResponse
+
+_SERVER_DIR = str(Path(__file__).resolve().parent)
+if _SERVER_DIR not in sys.path:
+    sys.path.insert(0, _SERVER_DIR)
+import live_asr  # noqa: E402
 
 logging.basicConfig(
     level=os.environ.get("ASR_LOG_LEVEL", "INFO").upper(),
@@ -42,42 +54,28 @@ LANGUAGE_GUARD = os.environ.get("ASR_LANGUAGE_GUARD", "1").strip().lower() not i
 AUDIO_PREPROCESS = os.environ.get("ASR_AUDIO_PREPROCESS", "gentle").strip().lower()
 IDLE_UNLOAD_SECONDS = int(os.environ.get("ASR_IDLE_UNLOAD_SECONDS", "300"))
 FFMPEG_BIN = os.environ.get("FFMPEG_BIN", "ffmpeg")
+ALLOW_REMOTE_LIVE = os.environ.get("ASR_ALLOW_REMOTE_LIVE", "0").strip().lower() in {"1", "true", "yes"}
+MAX_LIVE_SESSIONS = max(1, int(os.environ.get("ASR_MAX_LIVE_SESSIONS", "4")))
+LIVE_FINALIZE_TTL_SEC = float(os.environ.get("ASR_LIVE_FINALIZE_TTL_SEC", "30.0"))
 
 TARGET_SAMPLE_RATE = 16000
 _SQRT_HALF = math.sqrt(0.5)
 _GUID_PCM = b"\x01\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x00\x38\x9b\x71"
 _GUID_IEEE_FLOAT = b"\x03\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x00\x38\x9b\x71"
 
-# Precomputed causal 2nd-order Butterworth 80 Hz high-pass impulse response at 16 kHz
-# (matches ffmpeg `highpass=f=80` default poles=2, Q=1/sqrt(2) to ~1e-6).
-_HP_IR_LEN = 1024
-_HP_NFFT = 4096
-_HP_BLOCK = _HP_NFFT - _HP_IR_LEN + 1  # 3073
+# Shared causal 2nd-order Butterworth 80 Hz high-pass FFT kernel from live_asr.py
+_HP_IR_LEN = live_asr.HP_IR_LEN
+_HP_NFFT = live_asr.HP_NFFT
+_HP_BLOCK = live_asr.HP_BLOCK
+_HP_80HZ_16K_FFT = live_asr.HP_80HZ_16K_FFT
 
 
-def _build_hp_80hz_16k_fft() -> np.ndarray:
-    w0 = 2.0 * math.pi * 80.0 / float(TARGET_SAMPLE_RATE)
-    cos_w0 = math.cos(w0)
-    alpha = math.sin(w0) / (2.0 * _SQRT_HALF)
-    a0 = 1.0 + alpha
-    b0 = ((1.0 + cos_w0) * 0.5) / a0
-    b1 = (-(1.0 + cos_w0)) / a0
-    b2 = ((1.0 + cos_w0) * 0.5) / a0
-    a1 = (-2.0 * cos_w0) / a0
-    a2 = (1.0 - alpha) / a0
-
-    h = np.zeros(_HP_IR_LEN, dtype=np.float64)
-    y1 = y2 = x1 = x2 = 0.0
-    for n in range(_HP_IR_LEN):
-        x0 = 1.0 if n == 0 else 0.0
-        y0 = b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
-        h[n] = y0
-        x2, x1 = x1, x0
-        y2, y1 = y1, y0
-    return np.fft.rfft(h, _HP_NFFT)
-
-
-_HP_80HZ_16K_FFT = _build_hp_80hz_16k_fft()
+def has_websocket_support() -> bool:
+    """Whether the active Python venv can serve FastAPI/Uvicorn WebSocket upgrades."""
+    return (
+        importlib.util.find_spec("websockets") is not None
+        or importlib.util.find_spec("wsproto") is not None
+    )
 
 COHERE_V2_LANGUAGES = {
     "en", "fr", "de", "it", "es", "pt", "el",
@@ -272,21 +270,117 @@ def _resample_to_16k(mono: np.ndarray, src_sr: int) -> np.ndarray:
 
 
 def _apply_highpass_80hz_16k(pcm: np.ndarray) -> np.ndarray:
-    n = len(pcm)
-    if n == 0:
-        return np.ascontiguousarray(pcm, dtype=np.float32)
-    if n <= _HP_BLOCK:
-        y = np.fft.irfft(np.fft.rfft(pcm, _HP_NFFT) * _HP_80HZ_16K_FFT, _HP_NFFT)[:n]
-        return np.ascontiguousarray(y, dtype=np.float32)
+    return live_asr.apply_highpass_80hz_16k(pcm)
 
-    n_blocks = (n + _HP_BLOCK - 1) // _HP_BLOCK
-    pad_len = n_blocks * _HP_BLOCK - n
-    blocks = np.pad(pcm, (0, pad_len), mode="constant").reshape(n_blocks, _HP_BLOCK)
-    conv = np.fft.irfft(np.fft.rfft(blocks, _HP_NFFT, axis=1) * _HP_80HZ_16K_FFT, _HP_NFFT, axis=1)
-    overlap = _HP_IR_LEN - 1
-    main = conv[:, :_HP_BLOCK]
-    main[1:, :overlap] += conv[:-1, _HP_BLOCK:]
-    return np.ascontiguousarray(main, dtype=np.float32).ravel()[:n]
+
+def _normalize_vocab_terms(raw_terms: list[str] | None, *, cap: int = 100) -> list[str]:
+    if not raw_terms:
+        return []
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in raw_terms:
+        term = str(item).strip()
+        if not term:
+            continue
+        key = term.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(term)
+        if len(out) >= cap:
+            break
+    return out
+
+
+def _resolve_effective_language(language: str | None) -> str:
+    req_lang = _normalize_lang(language)
+    if not req_lang or req_lang == "auto":
+        return DEFAULT_LANGUAGE if DEFAULT_LANGUAGE and DEFAULT_LANGUAGE != "auto" else "auto"
+    return req_lang
+
+
+def preprocess_f32_16k_mono(pcm: np.ndarray) -> tuple[np.ndarray, dict[str, float]]:
+    """Shared DSP chain for both HTTP WAV fast-path and Live ASR pieces."""
+    arr = np.ascontiguousarray(pcm, dtype=np.float32)
+    if AUDIO_PREPROCESS == "gentle":
+        arr = _apply_highpass_80hz_16k(arr)
+    rms, peak, p95 = _measure_pcm(arr)
+    arr, gain = _apply_conservative_gain(arr, peak, p95)
+    return arr, {
+        "rms": rms,
+        "peak": peak,
+        "p95": p95,
+        "gain_db": round(20.0 * math.log10(gain), 1) if gain > 0 else 0.0,
+    }
+
+
+def is_silent_clip(num_samples: int, peak: float, p95: float) -> bool:
+    """Room-noise silence gate (prevents Qwen3-ASR '嗯。' hallucinations on silent holds)."""
+    duration_s = num_samples / float(TARGET_SAMPLE_RATE)
+    return duration_s < 0.15 or peak < 1e-4 or (p95 < 0.0018 and peak < 0.01)
+
+
+def _extract_16k_mono_f32_data(raw_bytes: bytes) -> memoryview | None:
+    """Extract raw `<f4` `data` chunk memoryview from a 16 kHz mono 32-bit IEEE Float WAV.
+
+    Walks RIFF chunks safely (handles JUNK/fact/LIST chunks and WAVE_FORMAT_EXTENSIBLE);
+    never assumes a hardcoded 44-byte header offset. Returns None for any other format or non-finite data.
+    """
+    total_len = len(raw_bytes)
+    if total_len < 12 or raw_bytes[:4] != b"RIFF" or raw_bytes[8:12] != b"WAVE":
+        return None
+
+    mv = memoryview(raw_bytes)
+    fmt_chunk: memoryview | None = None
+    data_chunk: memoryview | None = None
+    pos = 12
+
+    while pos + 8 <= total_len:
+        cid = raw_bytes[pos : pos + 4]
+        csz = struct.unpack_from("<I", raw_bytes, pos + 4)[0]
+        payload_start = pos + 8
+        payload_end = payload_start + csz
+        if payload_end > total_len:
+            return None
+        if cid == b"fmt ":
+            if fmt_chunk is not None:
+                return None
+            fmt_chunk = mv[payload_start:payload_end]
+        elif cid == b"data":
+            if data_chunk is not None:
+                return None
+            data_chunk = mv[payload_start:payload_end]
+        pos = payload_end + (csz & 1)
+
+    if fmt_chunk is None or data_chunk is None or len(fmt_chunk) < 16:
+        return None
+
+    fmt_tag, channels, sample_rate, _byte_rate, block_align, bits_per_sample = struct.unpack_from(
+        "<HHIIHH", fmt_chunk, 0
+    )
+    if channels != 1 or sample_rate != TARGET_SAMPLE_RATE or bits_per_sample != 32 or block_align != 4:
+        return None
+
+    if fmt_tag == 0xFFFE:
+        if len(fmt_chunk) < 40:
+            return None
+        cb_size, valid_bits = struct.unpack_from("<HH", fmt_chunk, 16)
+        if cb_size < 22 or valid_bits not in (0, 32):
+            return None
+        if bytes(fmt_chunk[24:40]) != _GUID_IEEE_FLOAT:
+            return None
+        fmt_tag = 3
+
+    if fmt_tag != 3:
+        return None
+
+    n_bytes = len(data_chunk)
+    if n_bytes == 0 or n_bytes % 4 != 0:
+        return None
+    samples = np.frombuffer(data_chunk, dtype="<f4")
+    if not np.isfinite(samples).all():
+        return None
+    return data_chunk
 
 
 def _parse_wav_to_mono_f32(raw_bytes: bytes) -> tuple[np.ndarray, int] | None:
@@ -484,6 +578,11 @@ def decode_audio_to_f32_16k_mono(raw_bytes: bytes, filename: str | None) -> tupl
     return pcm, stats
 
 
+_PRIORITY_SHUTDOWN = -1
+_PRIORITY_URGENT = 0
+_PRIORITY_LIVE = 1
+
+
 class ModelManager:
     def __init__(
         self,
@@ -512,6 +611,12 @@ class ModelManager:
         self._reap_interval = reap_interval
         self._stop_event = threading.Event()
         self._reaper: threading.Thread | None = None
+        self._jobs: queue.PriorityQueue[
+            tuple[int, int, Future[Any] | None, Callable[[], Any] | None]
+        ] = queue.PriorityQueue()
+        self._job_seq = itertools.count()
+        self._job_worker: threading.Thread | None = None
+        self._pending_live_futures: set[Future[Any]] = set()
 
     def _idle_unload_seconds(self) -> int:
         if self._idle_unload_seconds_override is not None:
@@ -527,6 +632,57 @@ class ModelManager:
                 return []
         return list(self._backends_cache)
 
+    def _ensure_job_worker_locked(self) -> None:
+        if self._job_worker is not None and self._job_worker.is_alive():
+            return
+        self._job_worker = threading.Thread(
+            target=self._job_worker_loop,
+            name="asr-job-worker",
+            daemon=True,
+        )
+        self._job_worker.start()
+
+    def _job_worker_loop(self) -> None:
+        while True:
+            prio, _seq, future, job_fn = self._jobs.get()
+            if prio == _PRIORITY_SHUTDOWN:
+                return
+            if future is None or job_fn is None:
+                continue
+            with self._meta_lock:
+                self._pending_live_futures.discard(future)
+            if not future.set_running_or_notify_cancel():
+                continue
+            try:
+                result = job_fn()
+            except BaseException as exc:
+                future.set_exception(exc)
+            else:
+                future.set_result(result)
+
+    def _submit_job(self, job_fn: Callable[[], Any], *, urgent: bool) -> Future[Any]:
+        future: Future[Any] = Future()
+        prio = _PRIORITY_URGENT if urgent else _PRIORITY_LIVE
+        with self._meta_lock:
+            if self._stop_event.is_set():
+                future.cancel()
+                return future
+            if not urgent:
+                self._pending_live_futures.add(future)
+            self._ensure_job_worker_locked()
+            self._jobs.put((prio, next(self._job_seq), future, job_fn))
+        return future
+
+    def _cancel_pending_live_futures(self) -> int:
+        with self._meta_lock:
+            pending = list(self._pending_live_futures)
+            self._pending_live_futures.clear()
+        cancelled = 0
+        for fut in pending:
+            if fut.cancel():
+                cancelled += 1
+        return cancelled
+
     def start(self) -> None:
         if self._idle_unload_seconds() <= 0:
             return
@@ -534,11 +690,20 @@ class ModelManager:
         self._reaper.start()
 
     def stop(self) -> None:
+        _close_all_live_sessions()
         self._stop_event.set()
+        self._cancel_pending_live_futures()
+        with self._meta_lock:
+            worker = self._job_worker
+            if worker is not None:
+                self._jobs.put((_PRIORITY_SHUTDOWN, next(self._job_seq), None, None))
+        if worker is not None and worker.is_alive():
+            worker.join(timeout=2.0)
         self.unload(reason="shutdown")
 
     def _reap_loop(self) -> None:
         while not self._stop_event.wait(timeout=self._reap_interval):
+            _reap_expired_live_sessions()
             idle_limit = self._idle_unload_seconds()
             if idle_limit <= 0:
                 continue
@@ -582,6 +747,9 @@ class ModelManager:
             self._model_path = None
 
     def unload(self, reason: str = "manual") -> bool:
+        # Cancel queued background live jobs BEFORE waiting on self._lock so manual unload/shutdown
+        # never stalls behind pause-time live ASR work.
+        self._cancel_pending_live_futures()
         with self._meta_lock:
             self._unload_gen += 1
             self._pending_warmup_path = None
@@ -749,9 +917,74 @@ class ModelManager:
             "language_guard": LANGUAGE_GUARD,
             "audio_preprocess": AUDIO_PREPROCESS,
             "backends": self.get_backends(),
+            "capabilities": {
+                "live_ws": has_websocket_support(),
+                "live_audio_format": "f32le_16k_mono",
+            },
         }
 
+    def submit_transcribe(
+        self,
+        model_path: Path,
+        pcm: np.ndarray,
+        language: str | None,
+        prompt: str | None,
+        vocabulary: list[str] | None = None,
+        *,
+        urgent: bool = True,
+    ) -> Future[tuple[str, float, str, bool]]:
+        return self._submit_job(
+            lambda: self._transcribe_direct(model_path, pcm, language, prompt, vocabulary),
+            urgent=urgent,
+        )
+
+    def submit_live_piece(
+        self,
+        model_path: Path,
+        pcm_f32_bytes: bytes,
+        language: str | None,
+        prompt: str | None,
+        vocabulary: list[str] | None = None,
+        *,
+        urgent: bool = False,
+    ) -> Future[tuple[str, float]]:
+        """Preprocess a raw 16 kHz mono `<f4` live slice and enqueue ASR on the priority worker."""
+        if not pcm_f32_bytes or len(pcm_f32_bytes) % 4 != 0:
+            done: Future[tuple[str, float]] = Future()
+            done.set_result(("", 0.0))
+            return done
+        raw_pcm = np.frombuffer(pcm_f32_bytes, dtype="<f4")
+        if not np.isfinite(raw_pcm).all():
+            done = Future()
+            done.set_result(("", 0.0))
+            return done
+        pcm, stats = preprocess_f32_16k_mono(raw_pcm)
+        if is_silent_clip(len(pcm), stats["peak"], stats["p95"]):
+            done = Future()
+            done.set_result(("", 0.0))
+            return done
+
+        def _run() -> tuple[str, float]:
+            text, elapsed_ms, _used_lang, _retried = self._transcribe_direct(
+                model_path, pcm, language, prompt, vocabulary
+            )
+            return text, elapsed_ms
+
+        return self._submit_job(_run, urgent=urgent)
+
     def transcribe(
+        self,
+        model_path: Path,
+        pcm: np.ndarray,
+        language: str | None,
+        prompt: str | None,
+        vocabulary: list[str] | None = None,
+    ) -> tuple[str, float, str, bool]:
+        return self.submit_transcribe(
+            model_path, pcm, language, prompt, vocabulary, urgent=True
+        ).result()
+
+    def _transcribe_direct(
         self,
         model_path: Path,
         pcm: np.ndarray,
@@ -863,16 +1096,103 @@ class ModelManager:
 manager = ModelManager()
 
 
+@dataclass
+class LiveDictationEntry:
+    session_id: str
+    model_path: Path
+    req_language: str | None
+    effective_language: str
+    prompt: str
+    vocabulary: list[str]
+    session: live_asr.LiveSession
+    stopped_at: float | None = None
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def snapshot_hints(self) -> tuple[str, list[str]]:
+        with self.lock:
+            return self.prompt, list(self.vocabulary)
+
+    def update_hints(self, *, prompt: str | None = None, vocabulary: list[str] | None = None) -> bool:
+        changed = False
+        with self.lock:
+            if prompt is not None:
+                clean_p = prompt.strip()
+                if clean_p != self.prompt:
+                    self.prompt = clean_p
+                    changed = True
+            if vocabulary is not None:
+                clean_v = _normalize_vocab_terms(vocabulary, cap=100)
+                if clean_v != self.vocabulary:
+                    self.vocabulary = clean_v
+                    changed = True
+        if changed:
+            self.session.mark_tail_dirty()
+        return changed
+
+
+_LIVE_LOCK = threading.Lock()
+_LIVE_SESSIONS: dict[str, LiveDictationEntry] = {}
+
+
+def _reap_expired_live_sessions(ttl_sec: float | None = None) -> int:
+    limit = LIVE_FINALIZE_TTL_SEC if ttl_sec is None else float(ttl_sec)
+    now = time.monotonic()
+    expired: list[LiveDictationEntry] = []
+    with _LIVE_LOCK:
+        for sid, entry in list(_LIVE_SESSIONS.items()):
+            if entry.stopped_at is not None and (now - entry.stopped_at) >= limit:
+                expired.append(_LIVE_SESSIONS.pop(sid))
+    for entry in expired:
+        log.debug("Reaping expired live session %s", entry.session_id)
+        entry.session.close()
+    return len(expired)
+
+
+def _close_all_live_sessions() -> None:
+    with _LIVE_LOCK:
+        entries = list(_LIVE_SESSIONS.values())
+        _LIVE_SESSIONS.clear()
+    for entry in entries:
+        entry.session.close()
+
+
+def _take_live(session_id: str | None) -> LiveDictationEntry | None:
+    _reap_expired_live_sessions()
+    if not session_id:
+        return None
+    with _LIVE_LOCK:
+        return _LIVE_SESSIONS.pop(session_id.strip(), None)
+
+
+def _evict_live_if_same(session_id: str, entry: LiveDictationEntry, *, only_if_streaming: bool) -> bool:
+    with _LIVE_LOCK:
+        cur = _LIVE_SESSIONS.get(session_id)
+        if cur is not entry:
+            return False
+        if only_if_streaming and cur.stopped_at is not None:
+            return False
+        del _LIVE_SESSIONS[session_id]
+    entry.session.close()
+    return True
+
+
+def _is_loopback_host(host: str | None) -> bool:
+    if not host:
+        return False
+    return host in {"127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost"}
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     log.info(
-        "ASR server starting | model_dir=%s | default=%s | lang=%s | guard=%s | preprocess=%s | idle_unload=%ss",
+        "ASR server starting | model_dir=%s | default=%s | lang=%s | guard=%s | preprocess=%s | idle_unload=%ss | live_ws=%s",
         MODEL_DIR,
         DEFAULT_MODEL,
         DEFAULT_LANGUAGE or "auto",
         LANGUAGE_GUARD,
         AUDIO_PREPROCESS,
         IDLE_UNLOAD_SECONDS,
+        has_websocket_support(),
     )
     log.info("Available backends: %s", manager.get_backends())
     manager.start()
@@ -883,6 +1203,255 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="voice-ime local ASR", lifespan=lifespan)
+
+
+@app.websocket("/v1/live")
+async def live_dictation(ws: WebSocket) -> None:
+    """Pause-based live recognition over loopback WebSocket (`16kHz mono <f4`).
+
+    Security: rejects ANY `Origin` header (blocks browser CSWSH) and non-loopback clients
+    (unless `ASR_ALLOW_REMOTE_LIVE=1`).
+    """
+    if ws.headers.get("origin") is not None:
+        await ws.close(code=1008)
+        return
+    client_host = ws.client.host if ws.client is not None else None
+    if not ALLOW_REMOTE_LIVE and not _is_loopback_host(client_host):
+        await ws.close(code=1008)
+        return
+
+    _reap_expired_live_sessions()
+    with _LIVE_LOCK:
+        active_count = len(_LIVE_SESSIONS)
+    if active_count >= MAX_LIVE_SESSIONS:
+        await ws.close(code=1013)
+        return
+
+    await ws.accept()
+    loop = asyncio.get_running_loop()
+    outbox: asyncio.Queue[tuple[dict[str, Any], asyncio.Event | None]] = asyncio.Queue()
+
+    async def _sender() -> None:
+        try:
+            while True:
+                payload, ack_event = await outbox.get()
+                try:
+                    await ws.send_json(payload)
+                finally:
+                    if ack_event is not None:
+                        ack_event.set()
+        except Exception:
+            pass
+        finally:
+            # Unblock any queued stop waiter if the socket broke or task was cancelled (#44 MF-7).
+            while True:
+                try:
+                    _, pending_ack = outbox.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+                if pending_ack is not None:
+                    pending_ack.set()
+
+    def _post(payload: dict[str, Any]) -> None:
+        try:
+            loop.call_soon_threadsafe(outbox.put_nowait, (payload, None))
+        except RuntimeError:
+            pass
+
+    sender_task = asyncio.create_task(_sender())
+    entry: LiveDictationEntry | None = None
+    session_id = ""
+    pending_tail = b""
+
+    try:
+        while True:
+            try:
+                message = await asyncio.wait_for(ws.receive(), timeout=300.0)
+            except asyncio.TimeoutError:
+                log.info("Live WS idle timeout session=%s", session_id or "-")
+                try:
+                    await ws.close(code=1000)
+                except Exception:
+                    pass
+                break
+
+            msg_type = message.get("type")
+            if msg_type == "websocket.disconnect":
+                break
+
+            raw_bytes = message.get("bytes")
+            if raw_bytes is not None:
+                if entry is None:
+                    await ws.close(code=1003)
+                    break
+                if raw_bytes:
+                    combined = pending_tail + raw_bytes
+                    aligned = (len(combined) // 4) * 4
+                    if aligned > 0:
+                        arr = np.frombuffer(combined[:aligned], dtype="<f4")
+                        if not np.isfinite(arr).all():
+                            log.warning("Rejecting non-finite f32 audio frame on /v1/live session=%s", session_id)
+                            _evict_live_if_same(session_id, entry, only_if_streaming=False)
+                            await ws.close(code=1003)
+                            break
+                    pending_tail = combined[aligned:]
+                    ok = entry.session.feed(raw_bytes)
+                    if not ok:
+                        _post({
+                            "type": "error",
+                            "code": "session_limit",
+                            "message": "Max live session duration exceeded",
+                        })
+                continue
+
+            raw_text = message.get("text")
+            if raw_text is None:
+                continue
+            if len(raw_text) > 65536:
+                await ws.close(code=1009)
+                break
+            try:
+                body = json.loads(raw_text)
+            except json.JSONDecodeError:
+                await ws.close(code=1003)
+                break
+            if not isinstance(body, dict):
+                await ws.close(code=1003)
+                break
+
+            kind = body.get("type")
+            if kind == "start":
+                if entry is not None:
+                    await ws.close(code=1003)
+                    break
+                sid = str(body.get("session") or "").strip()
+                fmt = str(body.get("format") or "").strip().lower()
+                sr = body.get("sample_rate")
+                ch = body.get("channels")
+                if (
+                    not sid
+                    or len(sid) > 128
+                    or fmt != "f32le"
+                    or sr != TARGET_SAMPLE_RATE
+                    or ch != 1
+                    or AUDIO_PREPROCESS == "denoise"
+                ):
+                    await ws.close(code=1003)
+                    break
+
+                try:
+                    model_path = resolve_model_path(
+                        str(body["model"]).strip() if isinstance(body.get("model"), str) else None
+                    )
+                except HTTPException:
+                    await ws.close(code=1011)
+                    break
+
+                req_lang = str(body["language"]).strip() if isinstance(body.get("language"), str) else None
+                eff_lang = _resolve_effective_language(req_lang)
+                clean_prompt = str(body["prompt"]).strip() if isinstance(body.get("prompt"), str) else ""
+                raw_vocab = body.get("vocabulary")
+                if isinstance(raw_vocab, list):
+                    clean_vocab = _normalize_vocab_terms([str(x) for x in raw_vocab], cap=100)
+                elif isinstance(raw_vocab, str):
+                    clean_vocab = _normalize_vocab_terms(_parse_vocabulary(raw_vocab), cap=100)
+                else:
+                    clean_vocab = []
+
+                session_id = sid
+                holder: list[LiveDictationEntry] = []
+
+                def _submit_live(pcm_bytes: bytes, final: bool) -> Future[tuple[str, float]]:
+                    cur_entry = holder[0]
+                    cur_prompt, cur_vocab = cur_entry.snapshot_hints()
+                    return manager.submit_live_piece(
+                        cur_entry.model_path,
+                        pcm_bytes,
+                        cur_entry.req_language,
+                        cur_prompt,
+                        cur_vocab,
+                        urgent=final,
+                    )
+
+                def _on_preview(text: str, pieces: int) -> None:
+                    _post({"type": "text", "text": text, "pieces": pieces})
+
+                live_session = live_asr.LiveSession(
+                    _submit_live,
+                    on_text=_on_preview,
+                    enable_hpf=(AUDIO_PREPROCESS == "gentle"),
+                )
+                entry = LiveDictationEntry(
+                    session_id=sid,
+                    model_path=model_path,
+                    req_language=req_lang,
+                    effective_language=eff_lang,
+                    prompt=clean_prompt,
+                    vocabulary=clean_vocab,
+                    session=live_session,
+                )
+                holder.append(entry)
+
+                prev_entry: LiveDictationEntry | None = None
+                with _LIVE_LOCK:
+                    if sid not in _LIVE_SESSIONS and len(_LIVE_SESSIONS) >= MAX_LIVE_SESSIONS:
+                        over_limit = True
+                    else:
+                        over_limit = False
+                        prev_entry = _LIVE_SESSIONS.get(sid)
+                        _LIVE_SESSIONS[sid] = entry
+                if over_limit:
+                    entry.session.close()
+                    entry = None
+                    await ws.close(code=1013)
+                    break
+                if prev_entry is not None and prev_entry is not entry:
+                    prev_entry.session.close()
+
+                # Trigger non-blocking idempotent model warmup as soon as live session starts.
+                try:
+                    manager.warmup(model_path)
+                except Exception:
+                    log.exception("Warmup failed during /v1/live start for %s", model_path.name)
+
+            elif kind == "hints" and entry is not None:
+                new_prompt = body["prompt"] if isinstance(body.get("prompt"), str) else None
+                raw_v = body.get("vocabulary")
+                new_vocab: list[str] | None = None
+                if isinstance(raw_v, list):
+                    new_vocab = [str(x) for x in raw_v]
+                elif isinstance(raw_v, str):
+                    new_vocab = _parse_vocabulary(raw_v)
+                entry.update_hints(prompt=new_prompt, vocabulary=new_vocab)
+
+            elif kind == "stop" and entry is not None:
+                entry.stopped_at = time.monotonic()
+                stop_ack = asyncio.Event()
+                outbox.put_nowait(
+                    ({"type": "stopped", "bytes": entry.session.streamed_bytes}, stop_ack)
+                )
+                try:
+                    await asyncio.wait_for(stop_ack.wait(), timeout=2.0)
+                except asyncio.TimeoutError:
+                    pass
+
+            elif kind == "cancel":
+                if entry is not None:
+                    _evict_live_if_same(session_id, entry, only_if_streaming=False)
+                try:
+                    await ws.close(code=1000)
+                except Exception:
+                    pass
+                break
+
+    except Exception as exc:
+        log.debug("Live WS closed session=%s: %s", session_id or "-", str(exc)[:160])
+    finally:
+        sender_task.cancel()
+        if entry is not None:
+            # If the client disconnected WITHOUT sending `stop`, treat it as a cancel and clean up now.
+            # If `stop` was sent, keep the session alive in AWAITING_FINALIZE up to LIVE_FINALIZE_TTL_SEC.
+            _evict_live_if_same(session_id, entry, only_if_streaming=True)
 
 
 @app.get("/health")
@@ -956,6 +1525,48 @@ def unload_model() -> dict[str, object]:
     return {"unloaded": unloaded}
 
 
+def _try_finalize_live(
+    entry: LiveDictationEntry,
+    raw_wav: bytes,
+    model_path: Path,
+    language: str | None,
+    clean_prompt: str,
+    clean_vocab: list[str],
+) -> live_asr.LiveResult | None:
+    """Attempt byte-exact live finalization, preserving committed pieces even if late hints differ."""
+    if AUDIO_PREPROCESS == "denoise":
+        entry.session.close()
+        return None
+    wav_data = _extract_16k_mono_f32_data(raw_wav)
+    eff_lang = _resolve_effective_language(language)
+    if (
+        wav_data is None
+        or entry.model_path != model_path
+        or entry.effective_language != eff_lang
+    ):
+        entry.session.close()
+        return None
+
+    live_prompt, live_vocab = entry.snapshot_hints()
+    hints_changed = (live_prompt != clean_prompt) or (live_vocab != clean_vocab)
+
+    def _final_tail_submit(pcm_bytes: bytes, final: bool) -> Future[tuple[str, float]]:
+        return manager.submit_live_piece(
+            model_path,
+            pcm_bytes,
+            language,
+            clean_prompt,
+            clean_vocab,
+            urgent=final,
+        )
+
+    return entry.session.finalize(
+        wav_data,
+        force_redecode_tail=hints_changed,
+        tail_submit=_final_tail_submit if hints_changed else None,
+    )
+
+
 @app.post("/v1/audio/transcriptions")
 async def transcribe_audio(
     file: Annotated[UploadFile, File(...)],
@@ -965,19 +1576,60 @@ async def transcribe_audio(
     vocabulary: Annotated[str | None, Form()] = None,
     temperature: Annotated[str | None, Form()] = None,
     response_format: Annotated[str | None, Form()] = None,
+    live_session: Annotated[str | None, Form()] = None,
 ):
     del temperature  # Accepted for OpenAI/Speaches compatibility; not used by transcribe.cpp GGUF.
     raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Empty audio upload")
+
     model_path = resolve_model_path(model)
-    vocab_terms = _parse_vocabulary(vocabulary)
+    clean_prompt = (prompt or "").strip()
+    vocab_terms = _normalize_vocab_terms(_parse_vocabulary(vocabulary), cap=100)
+
+    live_entry = _take_live(live_session)
+    if live_entry is not None:
+        t_live = time.perf_counter()
+        live_res = await anyio.to_thread.run_sync(
+            _try_finalize_live,
+            live_entry,
+            raw,
+            model_path,
+            language,
+            clean_prompt,
+            vocab_terms,
+        )
+        if live_res is not None:
+            final_ms = (time.perf_counter() - t_live) * 1000.0
+            log.info(
+                "Transcribed %.2fs -> %d chars in %.0f ms (live pieces=%d, tail_reused=%s, bg_asr=%.0f ms) | model=%s | lang=%s",
+                live_res.audio_ms / 1000.0,
+                len(live_res.text),
+                final_ms,
+                live_res.pieces,
+                live_res.tail_reused,
+                live_res.background_ms,
+                model_path.name,
+                _resolve_effective_language(language),
+            )
+            headers = {
+                "X-ASR-Live-Used": "1",
+                "X-ASR-Live-Pieces": str(live_res.pieces),
+                "X-ASR-Live-Tail-Reused": "1" if live_res.tail_reused else "0",
+            }
+            if response_format == "text":
+                return PlainTextResponse(live_res.text, headers=headers)
+            return JSONResponse({"text": live_res.text}, headers=headers)
+
     pcm, stats = await anyio.to_thread.run_sync(decode_audio_to_f32_16k_mono, raw, file.filename)
 
     duration_s = len(pcm) / float(TARGET_SAMPLE_RATE)
     peak = float(stats["peak"])
     p95 = float(stats["p95"])
+    fallback_headers = {"X-ASR-Live-Used": "0", "X-ASR-Live-Pieces": "0", "X-ASR-Live-Tail-Reused": "0"}
     # Skip tiny clips and pure silence/room-noise-only clips (prevents Qwen3-ASR '嗯。' hallucinations
     # on silent mic holds while staying >3.5x below even -51 dBFS whispered speech).
-    if duration_s < 0.15 or peak < 1e-4 or (p95 < 0.0018 and peak < 0.01):
+    if is_silent_clip(len(pcm), peak, p95):
         log.info(
             "Skipping tiny/silent audio clip (%.2fs, peak=%.5f, p95=%.5f, decode=%.1fms via %s)",
             duration_s,
@@ -986,16 +1638,18 @@ async def transcribe_audio(
             float(stats["decode_ms"]),
             stats["decode_path"],
         )
-        return "" if response_format == "text" else JSONResponse({"text": ""})
+        if response_format == "text":
+            return PlainTextResponse("", headers=fallback_headers)
+        return JSONResponse({"text": ""}, headers=fallback_headers)
 
     text, elapsed_ms, used_lang, guard_retried = await anyio.to_thread.run_sync(
-        manager.transcribe, model_path, pcm, language, prompt, vocab_terms
+        manager.transcribe, model_path, pcm, language, clean_prompt, vocab_terms
     )
     rms_db = round(20.0 * math.log10(max(float(stats["rms"]), 1e-6)), 1)
     peak_db = round(20.0 * math.log10(max(peak, 1e-6)), 1)
     hint_parts: list[str] = []
-    if prompt and prompt.strip():
-        hint_parts.append(f"prompt={len(prompt.strip())}ch")
+    if clean_prompt:
+        hint_parts.append(f"prompt={len(clean_prompt)}ch")
     if vocab_terms:
         hint_parts.append(f"vocab={len(vocab_terms)}")
     hint_suffix = f" | {' '.join(hint_parts)}" if hint_parts else ""
@@ -1017,8 +1671,8 @@ async def transcribe_audio(
     )
 
     if response_format == "text":
-        return text
-    return JSONResponse({"text": text})
+        return PlainTextResponse(text, headers=fallback_headers)
+    return JSONResponse({"text": text}, headers=fallback_headers)
 
 
 if __name__ == "__main__":

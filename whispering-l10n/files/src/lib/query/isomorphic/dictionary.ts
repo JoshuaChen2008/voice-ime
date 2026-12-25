@@ -2,10 +2,19 @@ import type { Result } from 'wellcrafted/result';
 import { defineMutation, defineQuery, queryClient } from '$lib/query/client';
 import { services } from '$lib/services';
 import {
+	finalizePendingEditObservation,
+	syncLexiconConfig,
+} from '$lib/services/desktop/lexicon-bridge';
+import { applyAutoApplyRules } from '$lib/services/isomorphic/dictionary/autoApply';
+import {
 	createExtractor,
 	type ExtractOptions,
 	resolveExtractorModel,
 } from '$lib/services/isomorphic/dictionary/extractor';
+import {
+	hasAppliedAutoRulesForRecording,
+	recordAppliedAutoRules,
+} from '$lib/stores/last-dictation.svelte';
 import { settings } from '$lib/stores/settings.svelte';
 
 const storage = services.dictionary;
@@ -69,6 +78,35 @@ function mutation<T, U>(
 	});
 }
 
+/**
+ * Deterministic pre-LLM / pre-delivery `autoApply` pass (never mutates DB `recording.transcribedText`).
+ * Uses synchronous in-memory cache when warm; falls back to `storage.load()` on cold boot.
+ */
+export async function applyAutoApplyForRecording(
+	text: string,
+	recordingId: string | null,
+): Promise<string> {
+	if (!text) return text;
+	if (recordingId && hasAppliedAutoRulesForRecording(recordingId)) {
+		return text;
+	}
+	try {
+		let store = storage.getCachedStore();
+		if (!store) {
+			const { data } = await storage.load();
+			store = data ?? null;
+		}
+		if (!store) return text;
+		const { text: output, appliedRules } = applyAutoApplyRules(text, store);
+		recordAppliedAutoRules(recordingId, appliedRules);
+		return output;
+	} catch {
+		return text;
+	}
+}
+
+export { finalizePendingEditObservation };
+
 export const dictionary = {
 	load: defineQuery({
 		queryKey: ['dictionary', 'store'],
@@ -89,10 +127,27 @@ export const dictionary = {
 	toggleEntry: mutation('toggleEntry', storage.toggleEntry),
 	togglePin: mutation('togglePin', storage.togglePin),
 	unblockTerm: mutation('unblockTerm', storage.unblockTerm),
+	unblockPair: mutation('unblockPair', storage.unblockPair),
+	setAliasAutoApply: mutation('setAliasAutoApply', storage.setAliasAutoApply),
+	disableEntryAutoApply: mutation(
+		'disableEntryAutoApply',
+		storage.disableEntryAutoApply,
+	),
+	learnFromAgent: mutation('learnFromAgent', storage.learnFromAgent),
+	observeUserEdit: mutation('observeUserEdit', storage.observeUserEdit),
+	learnManualPair: mutation('learnManualPair', storage.learnManualPair),
+	revertLearningEvent: mutation(
+		'revertLearningEvent',
+		storage.revertLearningEvent,
+	),
 	updateSettings: mutation(
 		'updateSettings',
 		async (patch: Parameters<typeof storage.updateSettings>[0]) => {
 			const result = await storage.updateSettings(patch);
+			if (!result.error) {
+				const latest = storage.getCachedStore();
+				void syncLexiconConfig(latest?.settings ?? patch);
+			}
 			scheduleIdleCheck();
 			return result;
 		},

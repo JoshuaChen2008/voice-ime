@@ -184,10 +184,11 @@ jobs:
             throw "Failed applying upstream.patch."
           }
 
-          # 4. Stage bundled asr_server resources for auto-updates (server.py + models.json)
+          # 4. Stage bundled asr_server resources for auto-updates (server.py + live_asr.py + models.json)
           $asrResDir = Join-Path $appDir "src-tauri\resources\asr_server"
           New-Item -ItemType Directory -Force -Path $asrResDir | Out-Null
           Copy-Item -Force (Join-Path $repoRoot "asr_server\server.py") (Join-Path $asrResDir "server.py")
+          Copy-Item -Force (Join-Path $repoRoot "asr_server\live_asr.py") (Join-Path $asrResDir "live_asr.py")
           Copy-Item -Force (Join-Path $repoRoot "asr_server\models.json") (Join-Path $asrResDir "models.json")
           Write-Host "Applied whispering-l10n (CRLF normalized=$hasCrlf) and staged asr_server resources into $asrResDir"
 
@@ -322,7 +323,7 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($homepage) -or $homepage -match 'whispering\.epicenter\.so' -or $homepage -notmatch 'JoshuaChen2008/voice-ime') {
             throw "tauri.conf.json bundle.homepage must point to JoshuaChen2008/voice-ime (got '$homepage')!"
           }
-          foreach ($resRel in @("src-tauri\resources\asr_server\server.py", "src-tauri\resources\asr_server\models.json")) {
+          foreach ($resRel in @("src-tauri\resources\asr_server\server.py", "src-tauri\resources\asr_server\live_asr.py", "src-tauri\resources\asr_server\models.json")) {
             $resFull = Join-Path $appDir $resRel
             if (-not (Test-Path -LiteralPath $resFull)) {
               throw "Expected staged resource missing: $resFull"
@@ -392,8 +393,10 @@ jobs:
             throw "models.json default_model '$($manifest.default_model)' missing from models"
           }
 
-          python -m py_compile (Join-Path $repoRoot "asr_server\server.py")
-          if ($LASTEXITCODE -ne 0) { throw "py_compile failed for asr_server/server.py" }
+          foreach ($pyFile in @("asr_server\server.py", "asr_server\live_asr.py")) {
+            python -m py_compile (Join-Path $repoRoot $pyFile)
+            if ($LASTEXITCODE -ne 0) { throw "py_compile failed for $pyFile" }
+          }
 
           $psFiles = @()
           $psFiles += @(Get-ChildItem -Path (Join-Path $repoRoot "scripts\*.ps1"))
@@ -452,8 +455,7 @@ jobs:
             - 已安装签名版 NSIS 客户端的用户可直接通过应用内「检查更新」一键升级。
             - 仍在使用旧便携覆盖版的用户只需手动运行一次本页安装包覆盖安装目录，之后即可享受自动更新。
 
-            ### 变更、对应源码与许可（GNU AGPLv3）
-            - 变更日志：[`CHANGELOG.md`](https://github.com/JoshuaChen2008/voice-ime/blob/main/CHANGELOG.md)
+            ### 对应源码与许可（GNU AGPLv3）
             - AGPLv3 对应源码归档：本页附件 `voice-ime-${{ steps.meta.outputs.tag }}-source.tar.gz`（含完整补丁后的客户端源码、本地 ASR 服务与构建脚本）
             - 开源协议与第三方致谢：GNU AGPLv3（[`LICENSE`](https://github.com/JoshuaChen2008/voice-ime/blob/main/LICENSE) · [`THIRD_PARTY_NOTICES.md`](https://github.com/JoshuaChen2008/voice-ime/blob/main/THIRD_PARTY_NOTICES.md)）
 
@@ -488,7 +490,7 @@ jobs:
 
           top_items = [
               "LICENSE", "THIRD_PARTY_NOTICES.md", "README.md", "SECURITY.md",
-              "CHANGELOG.md", ".gitattributes", ".gitignore", "AGENTS.md",
+              ".gitattributes", ".gitignore", "AGENTS.md",
               ".github", "asr_server", "scripts", "whispering-l10n", "prompts", "docs",
               "_epicenter",
           ]

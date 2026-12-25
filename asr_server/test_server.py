@@ -1113,5 +1113,13 @@ class HttpApiIntegrationTests(unittest.TestCase):
                 srv_thread.join(timeout=5.0)
 
 
+from test_live_asr import (  # noqa: E402, F401
+    JoinPiecesTests,
+    LiveServerIntegrationTests,
+    LiveSessionTests,
+    PauseDetectorTests,
+)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

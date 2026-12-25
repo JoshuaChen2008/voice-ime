@@ -8,6 +8,7 @@ import {
 	type ExtractorState,
 	HotwordCategory,
 	type HotwordEntry,
+	isHistoryAutoSource,
 	newEntry,
 	normalize,
 	type RunSummary,
@@ -188,7 +189,7 @@ function applyTerms(
 				note,
 				category: item.category ?? 'general',
 				aliases: cleanAliases(item.term, item.aliases ?? [], store.blocklist),
-				source: 'auto',
+				source: 'auto_history',
 				confidence: item.confidence,
 				enabled: item.confidence >= store.settings.autoEnableConfidence,
 				lastSeenAt: now,
@@ -204,7 +205,12 @@ function applyTerms(
 		appendAliases(entry, item.aliases ?? [], store.blocklist);
 		entry.lastSeenAt = now;
 		let changed = entry.aliases.length !== previous;
-		if (entry.source === 'auto' && !entry.userEdited) {
+		// Protect manual, user_edit, agent, rejected (>=2), and userEdited entries from history overwrite.
+		if (
+			isHistoryAutoSource(entry.source) &&
+			!entry.userEdited &&
+			(entry.rejections ?? 0) < 2
+		) {
 			if (note && !entry.note.trim()) {
 				entry.note = note;
 				changed = true;
@@ -246,7 +252,7 @@ function consolidate(
 		const source = store.entries.find((e) => e.term === from);
 		if (
 			!source ||
-			source.source === 'manual' ||
+			!isHistoryAutoSource(source.source) ||
 			source.userEdited ||
 			source.pinned
 		)
@@ -273,7 +279,7 @@ function consolidate(
 		const entry = store.entries.find((e) => e.term === term);
 		if (
 			!entry ||
-			entry.source !== 'auto' ||
+			!isHistoryAutoSource(entry.source) ||
 			entry.userEdited ||
 			!entry.aliases.includes(alias)
 		)
@@ -285,7 +291,7 @@ function consolidate(
 		updated.add(term);
 	}
 	for (const entry of store.entries) {
-		if (entry.source !== 'auto' || entry.userEdited) continue;
+		if (!isHistoryAutoSource(entry.source) || entry.userEdited) continue;
 		const stale =
 			!entry.pinned &&
 			!entry.hitCount &&

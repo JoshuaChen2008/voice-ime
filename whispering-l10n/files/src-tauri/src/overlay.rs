@@ -1,15 +1,25 @@
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::Mutex;
 use tauri::window::Color;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 pub const OVERLAY_LABEL: &str = "overlay";
 const OVERLAY_WIDTH_LOGICAL: f64 = 276.0;
 const OVERLAY_HEIGHT_LOGICAL: f64 = 52.0;
+const OVERLAY_EXPANDED_WIDTH_LOGICAL: f64 = 360.0;
+const OVERLAY_EXPANDED_HEIGHT_LOGICAL: f64 = 96.0;
 const BOTTOM_MARGIN_LOGICAL: f64 = 16.0;
 
 static LAST_EXTERNAL_HWND: AtomicIsize = AtomicIsize::new(0);
 static OVERLAY_VISIBLE: AtomicBool = AtomicBool::new(false);
+static OVERLAY_LIVE_PREVIEW_ENABLED: AtomicBool = AtomicBool::new(false);
+static OVERLAY_EXPANDED: AtomicBool = AtomicBool::new(false);
+static OVERLAY_SESSION_ID: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn last_external_hwnd() -> isize {
+    LAST_EXTERNAL_HWND.load(Ordering::Relaxed)
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -18,11 +28,20 @@ pub struct OverlayStatePayload {
     pub label: Option<String>,
     pub started_at: Option<u64>,
     pub interactive: bool,
+    pub live_preview: bool,
+    pub session_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct OverlayLevelPayload {
     pub rms: f32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverlayLiveTextPayload {
+    pub session_id: Option<String>,
+    pub text: String,
 }
 
 pub fn ensure_overlay_window(app: &AppHandle) -> Result<WebviewWindow, String> {
@@ -63,8 +82,64 @@ pub fn emit_level(app: &AppHandle, rms: f32) {
     }
 }
 
+pub fn emit_live_text(app: &AppHandle, session_id: &str, text: String) {
+    if !OVERLAY_VISIBLE.load(Ordering::Relaxed)
+        || !OVERLAY_LIVE_PREVIEW_ENABLED.load(Ordering::Relaxed)
+        || text.trim().is_empty()
+    {
+        return;
+    }
+    if let Ok(active) = OVERLAY_SESSION_ID.lock() {
+        if let Some(expected) = active.as_deref() {
+            if expected != session_id {
+                return;
+            }
+        }
+    }
+    if !OVERLAY_EXPANDED.swap(true, Ordering::AcqRel) {
+        if let Some(window) = app.get_webview_window(OVERLAY_LABEL) {
+            #[cfg(target_os = "windows")]
+            {
+                let app_clone = app.clone();
+                let win_clone = window.clone();
+                let _ = app.run_on_main_thread(move || {
+                    resize_overlay_win32(&app_clone, &win_clone, true);
+                });
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                let _ = window.set_size(tauri::LogicalSize::new(
+                    OVERLAY_EXPANDED_WIDTH_LOGICAL,
+                    OVERLAY_EXPANDED_HEIGHT_LOGICAL,
+                ));
+            }
+        }
+    }
+    let _ = app.emit_to(
+        OVERLAY_LABEL,
+        "overlay:live-text",
+        OverlayLiveTextPayload {
+            session_id: Some(session_id.to_string()),
+            text,
+        },
+    );
+}
+
+pub fn clear_live_text(app: &AppHandle, session_id: Option<String>) {
+    OVERLAY_EXPANDED.store(false, Ordering::Release);
+    let _ = app.emit_to(
+        OVERLAY_LABEL,
+        "overlay:live-text",
+        OverlayLiveTextPayload {
+            session_id,
+            text: String::new(),
+        },
+    );
+}
+
 pub fn close_overlay_if_exists(app: &AppHandle) {
     OVERLAY_VISIBLE.store(false, Ordering::Relaxed);
+    OVERLAY_EXPANDED.store(false, Ordering::Release);
     if let Some(win) = app.get_webview_window(OVERLAY_LABEL) {
         let _ = win.destroy();
     }
@@ -77,10 +152,32 @@ pub fn overlay_set_state(
     label: Option<String>,
     started_at: Option<u64>,
     interactive: bool,
+    live_preview: Option<bool>,
+    session_id: Option<String>,
 ) -> Result<(), String> {
     let window = ensure_overlay_window(&app)?;
 
+    if let Some(enabled) = live_preview {
+        OVERLAY_LIVE_PREVIEW_ENABLED.store(enabled, Ordering::Release);
+    }
+    let effective_preview = OVERLAY_LIVE_PREVIEW_ENABLED.load(Ordering::Relaxed);
+
+    if let Some(sid) = session_id.as_ref() {
+        if let Ok(mut guard) = OVERLAY_SESSION_ID.lock() {
+            if guard.as_deref() != Some(sid.as_str()) {
+                *guard = Some(sid.clone());
+                if phase == "recording" || phase == "preparing" {
+                    clear_live_text(&app, Some(sid.clone()));
+                }
+            }
+        }
+    }
+
     if phase == "idle" {
+        if let Ok(mut guard) = OVERLAY_SESSION_ID.lock() {
+            *guard = None;
+        }
+        clear_live_text(&app, None);
         let _ = app.emit_to(
             OVERLAY_LABEL,
             "overlay:state",
@@ -89,6 +186,8 @@ pub fn overlay_set_state(
                 label,
                 started_at,
                 interactive: false,
+                live_preview: false,
+                session_id: None,
             },
         );
         OVERLAY_VISIBLE.store(false, Ordering::Relaxed);
@@ -108,6 +207,13 @@ pub fn overlay_set_state(
         return Ok(());
     }
 
+    let keep_preview = matches!(phase.as_str(), "recording" | "transcribing" | "transforming")
+        && effective_preview;
+    if !keep_preview {
+        clear_live_text(&app, session_id.clone());
+    }
+    let expanded = keep_preview && OVERLAY_EXPANDED.load(Ordering::Acquire);
+
     OVERLAY_VISIBLE.store(true, Ordering::Relaxed);
 
     #[cfg(target_os = "windows")]
@@ -120,7 +226,7 @@ pub fn overlay_set_state(
             // because tao's WindowState::apply_diff overwrites GWL_STYLE/GWL_EXSTYLE from its
             // cached WindowFlags and hides windows that were shown via SW_SHOWNOACTIVATE.
             apply_win32_style(&win_clone, interactive);
-            position_and_show_win32(&app_clone, &win_clone);
+            position_and_show_win32(&app_clone, &win_clone, expanded);
             if !interactive {
                 restore_external_focus_if_owned(&app_clone);
             }
@@ -133,6 +239,7 @@ pub fn overlay_set_state(
         let _ = window.show();
     }
 
+    let active_sid = session_id.or_else(|| OVERLAY_SESSION_ID.lock().ok().and_then(|g| g.clone()));
     let _ = app.emit_to(
         OVERLAY_LABEL,
         "overlay:state",
@@ -141,6 +248,8 @@ pub fn overlay_set_state(
             label,
             started_at,
             interactive,
+            live_preview: effective_preview,
+            session_id: active_sid,
         },
     );
 
@@ -149,7 +258,7 @@ pub fn overlay_set_state(
 
 #[tauri::command]
 pub fn overlay_hide(app: AppHandle) -> Result<(), String> {
-    overlay_set_state(app, "idle".to_string(), None, None, false)
+    overlay_set_state(app, "idle".to_string(), None, None, false, None, None)
 }
 
 #[cfg(target_os = "windows")]
@@ -270,15 +379,99 @@ fn apply_win32_style(window: &WebviewWindow, interactive: bool) {
 }
 
 #[cfg(target_os = "windows")]
-fn position_and_show_win32(app: &AppHandle, window: &WebviewWindow) {
+unsafe fn compute_overlay_rect_win32(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    expanded: bool,
+) -> Option<(i32, i32, i32, i32)> {
     use windows_sys::Win32::Foundation::{HWND, POINT};
     use windows_sys::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, MONITORINFO,
         MONITOR_DEFAULTTONEAREST,
     };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetForegroundWindow};
+
+    let saved = LAST_EXTERNAL_HWND.load(Ordering::Relaxed) as HWND;
+    let fg = GetForegroundWindow();
+    // Position on the monitor of the currently active window (or saved external window if overlay itself is focused).
+    let target_hwnd = if !fg.is_null() && fg != hwnd { fg } else { saved };
+    let hmon = if !target_hwnd.is_null() && target_hwnd != hwnd {
+        MonitorFromWindow(target_hwnd, MONITOR_DEFAULTTONEAREST)
+    } else {
+        let mut pt = POINT { x: 0, y: 0 };
+        let _ = GetCursorPos(&mut pt);
+        MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST)
+    };
+
+    let mut mi = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..std::mem::zeroed()
+    };
+    if GetMonitorInfoW(hmon, &mut mi) == 0 {
+        return None;
+    }
+    let mon_x = mi.rcMonitor.left;
+    let mon_y = mi.rcMonitor.top;
+    let scale = app
+        .available_monitors()
+        .ok()
+        .and_then(|list| {
+            list.into_iter().find(|m| {
+                let p = m.position();
+                p.x == mon_x && p.y == mon_y
+            })
+        })
+        .map(|m| m.scale_factor())
+        .unwrap_or_else(|| window.scale_factor().unwrap_or(1.0));
+
+    let (logical_w, logical_h) = if expanded {
+        (OVERLAY_EXPANDED_WIDTH_LOGICAL, OVERLAY_EXPANDED_HEIGHT_LOGICAL)
+    } else {
+        (OVERLAY_WIDTH_LOGICAL, OVERLAY_HEIGHT_LOGICAL)
+    };
+    let work = mi.rcWork;
+    let max_w = (work.right - work.left - 16).max(200);
+    let w = ((logical_w * scale).round() as i32).min(max_w);
+    let h = (logical_h * scale).round() as i32;
+    let margin = (BOTTOM_MARGIN_LOGICAL * scale).round() as i32;
+    let x = work.left + (work.right - work.left - w) / 2;
+    let y = work.bottom - h - margin;
+    Some((x, y, w, h))
+}
+
+#[cfg(target_os = "windows")]
+fn resize_overlay_win32(app: &AppHandle, window: &WebviewWindow, expanded: bool) {
+    use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetCursorPos, GetForegroundWindow, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE,
-        SWP_SHOWWINDOW, SW_SHOWNOACTIVATE,
+        SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOOWNERZORDER,
+    };
+
+    let Ok(win_hwnd) = window.hwnd() else {
+        return;
+    };
+    let hwnd = win_hwnd.0 as HWND;
+    unsafe {
+        if let Some((x, y, w, h)) = compute_overlay_rect_win32(app, window, hwnd, expanded) {
+            // Resize in place without calling ShowWindow, capture_external_foreground, or mutating GWL_EXSTYLE.
+            SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                x,
+                y,
+                w,
+                h,
+                SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn position_and_show_win32(app: &AppHandle, window: &WebviewWindow, expanded: bool) {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE,
     };
 
     let Ok(win_hwnd) = window.hwnd() else {
@@ -287,44 +480,7 @@ fn position_and_show_win32(app: &AppHandle, window: &WebviewWindow) {
     let hwnd = win_hwnd.0 as HWND;
 
     unsafe {
-        let saved = LAST_EXTERNAL_HWND.load(Ordering::Relaxed) as HWND;
-        let fg = GetForegroundWindow();
-        // Position on the monitor of the currently active window (or saved external window if overlay itself is focused).
-        let target_hwnd = if !fg.is_null() && fg != hwnd { fg } else { saved };
-        let hmon = if !target_hwnd.is_null() && target_hwnd != hwnd {
-            MonitorFromWindow(target_hwnd, MONITOR_DEFAULTTONEAREST)
-        } else {
-            let mut pt = POINT { x: 0, y: 0 };
-            let _ = GetCursorPos(&mut pt);
-            MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST)
-        };
-
-        let mut mi = MONITORINFO {
-            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-            ..std::mem::zeroed()
-        };
-        if GetMonitorInfoW(hmon, &mut mi) != 0 {
-            let mon_x = mi.rcMonitor.left;
-            let mon_y = mi.rcMonitor.top;
-            let scale = app
-                .available_monitors()
-                .ok()
-                .and_then(|list| {
-                    list.into_iter().find(|m| {
-                        let p = m.position();
-                        p.x == mon_x && p.y == mon_y
-                    })
-                })
-                .map(|m| m.scale_factor())
-                .unwrap_or_else(|| window.scale_factor().unwrap_or(1.0));
-
-            let w = (OVERLAY_WIDTH_LOGICAL * scale).round() as i32;
-            let h = (OVERLAY_HEIGHT_LOGICAL * scale).round() as i32;
-            let margin = (BOTTOM_MARGIN_LOGICAL * scale).round() as i32;
-            let work = mi.rcWork;
-            let x = work.left + (work.right - work.left - w) / 2;
-            let y = work.bottom - h - margin;
-
+        if let Some((x, y, w, h)) = compute_overlay_rect_win32(app, window, hwnd, expanded) {
             SetWindowPos(
                 hwnd,
                 HWND_TOPMOST,
@@ -334,8 +490,6 @@ fn position_and_show_win32(app: &AppHandle, window: &WebviewWindow) {
                 h,
                 SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
-            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-            return;
         }
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     }

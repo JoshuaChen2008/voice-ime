@@ -16,6 +16,8 @@ interface OverlayStateOptions {
 	label?: string;
 	startedAt?: number;
 	autoHideMs?: number;
+	livePreview?: boolean;
+	sessionId?: string | null;
 }
 
 interface StoredOverlayState {
@@ -23,6 +25,8 @@ interface StoredOverlayState {
 	label: string | null;
 	startedAt: number | null;
 	interactive: boolean;
+	livePreview?: boolean;
+	sessionId?: string | null;
 }
 
 const COLD_START_HINT_MS = 1200;
@@ -66,9 +70,25 @@ function pushToNative(state: StoredOverlayState): void {
 		label: state.label,
 		startedAt: state.startedAt,
 		interactive: state.interactive,
+		livePreview: state.livePreview ?? null,
+		sessionId: state.sessionId ?? null,
 	}).catch((err) => {
 		console.warn('[overlay] failed to update state:', err);
 	});
+}
+
+export function getOverlaySequence(): number {
+	return sequence;
+}
+
+export function setOverlayStateIfSequence(
+	expectedSequence: number,
+	phase: Exclude<OverlayPhase, 'closing'>,
+	options: OverlayStateOptions = {},
+): boolean {
+	if (sequence !== expectedSequence) return false;
+	setOverlayState(phase, options);
+	return true;
 }
 
 export function setOverlayState(
@@ -107,6 +127,14 @@ export function setOverlayState(
 		label: options.label ?? null,
 		startedAt: options.startedAt ?? null,
 		interactive: phase === 'recording',
+		livePreview:
+			options.livePreview !== undefined
+				? options.livePreview
+				: currentState.livePreview,
+		sessionId:
+			options.sessionId !== undefined
+				? options.sessionId
+				: currentState.sessionId,
 	};
 	currentState = next;
 	pushToNative(next);

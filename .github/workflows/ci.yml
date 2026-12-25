@@ -98,6 +98,7 @@ jobs:
           $asrResDir = Join-Path $appDir "src-tauri\resources\asr_server"
           New-Item -ItemType Directory -Force -Path $asrResDir | Out-Null
           Copy-Item -Force (Join-Path $repoRoot "asr_server\server.py") (Join-Path $asrResDir "server.py")
+          Copy-Item -Force (Join-Path $repoRoot "asr_server\live_asr.py") (Join-Path $asrResDir "live_asr.py")
           Copy-Item -Force (Join-Path $repoRoot "asr_server\models.json") (Join-Path $asrResDir "models.json")
 
           # 5. Guardrails: verify tauri.conf.json updater pubkey/endpoint and non-upstream branding
@@ -222,12 +223,14 @@ jobs:
             throw "models.json default_model '$($manifest.default_model)' not found in models list"
           }
 
-          Write-Host "==> Validate asr_server/server.py syntax"
-          python -m py_compile (Join-Path $repoRoot "asr_server\server.py")
-          if ($LASTEXITCODE -ne 0) { throw "py_compile failed for asr_server/server.py" }
+          Write-Host "==> Validate asr_server/{server,live_asr}.py syntax"
+          foreach ($pyFile in @("asr_server\server.py", "asr_server\live_asr.py")) {
+            python -m py_compile (Join-Path $repoRoot $pyFile)
+            if ($LASTEXITCODE -ne 0) { throw "py_compile failed for $pyFile" }
+          }
 
-          Write-Host "==> Run stubbed asr_server/test_server.py concurrency & HTTP integration tests"
-          python -m pip install --disable-pip-version-check --quiet fastapi uvicorn python-multipart numpy
+          Write-Host "==> Run stubbed asr_server/test_server.py concurrency, HTTP & Live WS integration tests"
+          python -m pip install --disable-pip-version-check --quiet fastapi uvicorn python-multipart numpy "websockets>=13.0"
           if ($LASTEXITCODE -ne 0) { throw "Failed installing lightweight Python ASR test dependencies" }
 
           $asrDir = Join-Path $repoRoot "asr_server"
@@ -246,6 +249,10 @@ jobs:
               suite = unittest.TestSuite([
                   loader.loadTestsFromTestCase(test_server.ModelManagerConcurrencyTests),
                   loader.loadTestsFromTestCase(test_server.HttpApiIntegrationTests),
+                  loader.loadTestsFromTestCase(test_server.PauseDetectorTests),
+                  loader.loadTestsFromTestCase(test_server.JoinPiecesTests),
+                  loader.loadTestsFromTestCase(test_server.LiveSessionTests),
+                  loader.loadTestsFromTestCase(test_server.LiveServerIntegrationTests),
                   loader.loadTestsFromName("test_empty_wav_data_chunk_handled_without_ffmpeg", test_server.WavDecodeTests),
               ])
           res = unittest.TextTestRunner(verbosity=2).run(suite)

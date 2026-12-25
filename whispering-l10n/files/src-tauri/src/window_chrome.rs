@@ -115,9 +115,13 @@ pub fn was_launched_by_autostart() -> bool {
 
 pub fn shutdown(app: &AppHandle) {
     ALLOW_QUIT.store(true, Ordering::Relaxed);
+    crate::lexicon_http::shutdown();
+    crate::lexicon_observer::shutdown();
+    crate::context::shutdown();
     asr_manager::shutdown();
     #[cfg(windows)]
     crate::hotkey_hook::shutdown();
+    crate::paste::shutdown();
     overlay::close_overlay_if_exists(app);
 }
 

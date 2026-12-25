@@ -192,6 +192,33 @@ test('transcribe appends JSON vocabulary form field when non-empty and omits it 
 	}
 });
 
+test('transcribe appends live_session form field only when liveSessionId is non-empty', async () => {
+	const { calls, HttpService } = createMockHttp(async () =>
+		Ok({ text: 'live ok' }),
+	);
+	const service = createSpeachesTranscriptionService({ HttpService });
+	const blob = new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/wav' });
+	const baseOpts = {
+		prompt: '',
+		temperature: '0',
+		outputLanguage: 'zh' as const,
+		modelId: 'qwen3-asr-1.7b',
+		baseUrl: 'http://127.0.0.1:8178',
+	};
+
+	await service.transcribe(blob, {
+		...baseOpts,
+		liveSessionId: ' sess-abc-123 ',
+	});
+	await service.transcribe(blob, { ...baseOpts, liveSessionId: '   ' });
+	await service.transcribe(blob, baseOpts);
+
+	expect(calls).toHaveLength(3);
+	expect((calls[0]?.body as FormData).get('live_session')).toBe('sess-abc-123');
+	expect((calls[1]?.body as FormData).has('live_session')).toBe(false);
+	expect((calls[2]?.body as FormData).has('live_session')).toBe(false);
+});
+
 test('local Speaches model alias normalization and option sorting', () => {
 	expect(normalizeSpeachesModelAlias('Qwen3-ASR-1.7B-Q8_0.gguf')).toBe(
 		'qwen3-asr-1.7b',

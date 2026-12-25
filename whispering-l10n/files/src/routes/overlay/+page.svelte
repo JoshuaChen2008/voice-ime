@@ -18,10 +18,17 @@
 		label?: string | null;
 		startedAt?: number | null;
 		interactive?: boolean;
+		livePreview?: boolean;
+		sessionId?: string | null;
 	}
 
 	interface OverlayLevelPayload {
 		rms: number;
+	}
+
+	interface OverlayLiveTextPayload {
+		sessionId?: string | null;
+		text: string;
 	}
 
 	const BAR_COUNT = 11;
@@ -37,6 +44,10 @@
 	let lowVolume = $state<boolean>(false);
 	let actionLocked = $state<boolean>(false);
 	let bars = $state<number[]>(Array(BAR_COUNT).fill(0));
+	let livePreviewEnabled = $state<boolean>(false);
+	let activeSessionId = $state<string | null>(null);
+	let liveText = $state<string>('');
+	let previewEl = $state<HTMLDivElement | null>(null);
 
 	let targetLevel = 0;
 	let smoothedLevel = 0;
@@ -46,6 +57,7 @@
 	let rafId: number | null = null;
 	let unlistenState: UnlistenFn | null = null;
 	let unlistenLevel: UnlistenFn | null = null;
+	let unlistenLiveText: UnlistenFn | null = null;
 
 	function rmsToLevel(rms: number): number {
 		if (rms <= 1e-5) return 0;
@@ -113,6 +125,17 @@
 		const prev = phase;
 		phase = payload.phase;
 		label = payload.label ?? '';
+		if (payload.livePreview !== undefined) {
+			livePreviewEnabled = payload.livePreview;
+		}
+		if (payload.sessionId !== undefined) {
+			if (payload.sessionId !== activeSessionId) {
+				activeSessionId = payload.sessionId;
+				if (payload.phase === 'preparing' || payload.phase === 'recording') {
+					liveText = '';
+				}
+			}
+		}
 
 		if (payload.phase === 'recording') {
 			if (prev !== 'recording') {
@@ -131,10 +154,20 @@
 			}
 		} else {
 			stopAnimation();
-			if (payload.phase === 'idle' || payload.phase === 'closing') {
+			if (
+				payload.phase === 'idle' ||
+				payload.phase === 'closing' ||
+				payload.phase === 'done' ||
+				payload.phase === 'empty' ||
+				payload.phase === 'error'
+			) {
 				startedAt = null;
 				lowVolume = false;
 				actionLocked = false;
+				liveText = '';
+				if (payload.phase === 'idle') {
+					activeSessionId = null;
+				}
 			}
 		}
 	}
@@ -160,6 +193,23 @@
 	}
 
 	const isVisible = $derived(phase !== 'idle' && phase !== 'closing');
+	const showLivePreview = $derived(
+		livePreviewEnabled &&
+			liveText.length > 0 &&
+			(phase === 'recording' ||
+				phase === 'transcribing' ||
+				phase === 'transforming'),
+	);
+	const isPreviewSettling = $derived(
+		phase === 'transcribing' || phase === 'transforming',
+	);
+
+	$effect(() => {
+		liveText;
+		if (previewEl) {
+			previewEl.scrollTop = previewEl.scrollHeight;
+		}
+	});
 	const displayLabel = $derived.by(() => {
 		if (label) return label;
 		switch (phase) {
@@ -194,6 +244,21 @@
 			const lvl = rmsToLevel(rms);
 			if (lvl > targetLevel) targetLevel = lvl;
 		});
+		unlistenLiveText = await listen<OverlayLiveTextPayload>(
+			'overlay:live-text',
+			(event) => {
+				const payload = event.payload;
+				if (!payload) return;
+				if (
+					activeSessionId &&
+					payload.sessionId &&
+					payload.sessionId !== activeSessionId
+				) {
+					return;
+				}
+				liveText = payload.text ?? '';
+			},
+		);
 
 		await emit('overlay:ready');
 	});
@@ -202,10 +267,27 @@
 		stopAnimation();
 		unlistenState?.();
 		unlistenLevel?.();
+		unlistenLiveText?.();
 	});
 </script>
 
-<div class="stage" class:interactive={phase === 'recording'}>
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div
+	class="stage"
+	class:interactive={phase === 'recording'}
+	onmousedown={preventFocus}
+>
+	{#if showLivePreview}
+		<div
+			class="live-preview"
+			class:settling={isPreviewSettling}
+			aria-live="polite"
+		>
+			<div class="live-preview-scroll" bind:this={previewEl}>
+				{liveText}
+			</div>
+		</div>
+	{/if}
 	<div
 		class="pill"
 		class:visible={isVisible}
@@ -319,10 +401,54 @@
 		width: 100vw;
 		height: 100vh;
 		display: flex;
+		flex-direction: column;
 		align-items: center;
-		justify-content: center;
+		justify-content: flex-end;
+		gap: 6px;
+		padding-bottom: 6px;
+		box-sizing: border-box;
 		background: transparent;
 		pointer-events: none;
+	}
+
+	.live-preview {
+		max-width: 344px;
+		min-width: 120px;
+		max-height: 40px;
+		padding: 3px 11px;
+		border-radius: 11px;
+		background: rgba(18, 18, 22, 0.88);
+		border: 1px solid rgba(255, 255, 255, 0.12);
+		box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+		color: #e4e4e7;
+		font-size: 12px;
+		line-height: 17px;
+		box-sizing: border-box;
+		pointer-events: none;
+		animation: preview-in 120ms ease;
+		transition: opacity 140ms ease;
+	}
+
+	.live-preview.settling {
+		opacity: 0.78;
+	}
+
+	.live-preview-scroll {
+		max-height: 34px;
+		overflow: hidden;
+		word-break: break-word;
+		white-space: pre-wrap;
+	}
+
+	@keyframes preview-in {
+		from {
+			opacity: 0;
+			transform: translateY(4px);
+		}
+		to {
+			opacity: 1;
+			transform: translateY(0);
+		}
 	}
 
 	.pill {

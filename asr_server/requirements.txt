@@ -14,11 +14,12 @@
 #   # Legacy D:\Whispering layout users: replace the venv path above with D:\Whispering\asr-venv
 #
 # CPU-only fallback (omit the [cu12] extra):
-#   pip install "fastapi>=0.115.0" "uvicorn>=0.32.0" "python-multipart>=0.0.20" "numpy>=2.0.0" "transcribe-cpp==0.6.0"
+#   pip install "fastapi>=0.115.0" "uvicorn>=0.32.0" "websockets>=13.0" "python-multipart>=0.0.20" "numpy>=2.0.0" "transcribe-cpp==0.6.0"
 
 --find-links https://github.com/handy-computer/transcribe.cpp/releases/expanded_assets/v0.6.0
 fastapi>=0.115.0
 uvicorn>=0.32.0
+websockets>=13.0
 python-multipart>=0.0.20
 numpy>=2.0.0
 transcribe-cpp[cu12]==0.6.0

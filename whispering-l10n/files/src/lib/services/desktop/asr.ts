@@ -11,6 +11,7 @@ export type AsrStatus = {
 	idleSeconds: number | null;
 	idleUnloadSeconds: number | null;
 	availableModels: string[];
+	liveWsSupported?: boolean;
 	lastError: string | null;
 	pid: number | null;
 };

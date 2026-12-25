@@ -48,19 +48,105 @@ index 2e8e503..51fa45f 100644
 +# Staged local ASR server resources (copied from voice-ime/asr_server before build)
 +/resources/asr_server/
 diff --git a/apps/whispering/src-tauri/Cargo.lock b/apps/whispering/src-tauri/Cargo.lock
-index ed5459b..a9bdbd2 100644
+index ed5459b..56ba2e3 100644
 --- a/apps/whispering/src-tauri/Cargo.lock
 +++ b/apps/whispering/src-tauri/Cargo.lock
-@@ -7309,6 +7309,7 @@ dependencies = [
+@@ -1129,6 +1129,12 @@ version = "0.11.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "0c87e182de0887fd5361989c677c4e8f5000cd9491d6d563161a8f3a5519fc7f"
+ 
++[[package]]
++name = "data-encoding"
++version = "2.11.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
++
+ [[package]]
+ name = "data-url"
+ version = "0.3.2"
+@@ -5234,6 +5240,17 @@ dependencies = [
+  "stable_deref_trait",
+ ]
+ 
++[[package]]
++name = "sha1"
++version = "0.10.7"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a978451301f4db1d02937a4ab3ccce137717b81826e79b7d49ffe3244a13c3b8"
++dependencies = [
++ "cfg-if",
++ "cpufeatures",
++ "digest",
++]
++
+ [[package]]
+ name = "sha2"
+ version = "0.10.9"
+@@ -6425,6 +6442,18 @@ dependencies = [
   "tokio",
+ ]
+ 
++[[package]]
++name = "tokio-tungstenite"
++version = "0.26.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "7a9daff607c6d2bf6c16fd681ccb7eecc83e4e2cdc1ca067ffaadfca5de7f084"
++dependencies = [
++ "futures-util",
++ "log",
++ "tokio",
++ "tungstenite",
++]
++
+ [[package]]
+ name = "tokio-util"
+ version = "0.7.17"
+@@ -6680,6 +6709,23 @@ version = "0.2.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
+ 
++[[package]]
++name = "tungstenite"
++version = "0.26.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "4793cb5e56680ecbb1d843515b23b6de9a75eb04b66643e256a396d43be33c13"
++dependencies = [
++ "bytes",
++ "data-encoding",
++ "http",
++ "httparse",
++ "log",
++ "rand 0.9.2",
++ "sha1",
++ "thiserror 2.0.17",
++ "utf-8",
++]
++
+ [[package]]
+ name = "typeid"
+ version = "1.0.3"
+@@ -7277,6 +7323,7 @@ dependencies = [
+  "dotenvy_macro",
+  "enigo",
+  "fix-path-env",
++ "futures-util",
+  "hound",
+  "lazy_static",
+  "log",
+@@ -7307,8 +7354,11 @@ dependencies = [
+  "tempfile",
+  "thiserror 2.0.17",
+  "tokio",
++ "tokio-tungstenite",
   "tracing",
   "transcribe-rs",
++ "windows 0.61.3",
 + "windows-registry",
   "windows-sys 0.59.0",
  ]
  
 diff --git a/apps/whispering/src-tauri/Cargo.toml b/apps/whispering/src-tauri/Cargo.toml
-index fe7fb59..2f2fc1d 100644
+index fe7fb59..b43a8d9 100644
 --- a/apps/whispering/src-tauri/Cargo.toml
 +++ b/apps/whispering/src-tauri/Cargo.toml
 @@ -1,9 +1,9 @@
@@ -76,13 +162,50 @@ index fe7fb59..2f2fc1d 100644
  edition = "2021"
  
  [package.metadata]
-@@ -58,7 +58,8 @@ tauri-plugin-log = "2"
+@@ -53,12 +53,45 @@ regex = "1"
+ rayon = "1.10"
+ log = "0.4"
+ tauri-plugin-log = "2"
++tokio-tungstenite = { version = "0.26", default-features = false, features = ["handshake"] }
++futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+ 
+ [target.'cfg(unix)'.dependencies]
  nix = { version = "0.29", features = ["signal"] }
  
  [target.'cfg(windows)'.dependencies]
 -windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_Console"] }
 +windows-registry = "0.6.1"
-+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_Console", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_Security", "Win32_System_JobObjects"] }
++windows-sys = { version = "0.59", features = [
++    "Win32_Foundation",
++    "Win32_System_Threading",
++    "Win32_System_Console",
++    "Win32_UI_WindowsAndMessaging",
++    "Win32_UI_Input_KeyboardAndMouse",
++    "Win32_Graphics_Gdi",
++    "Win32_Graphics_Dwm",
++    "Win32_Security",
++    "Win32_System_JobObjects",
++    "Win32_System_DataExchange",
++    "Win32_System_Memory",
++    "Win32_System_Ole",
++    "Win32_System_LibraryLoader",
++    "Win32_Storage_Xps",
++    "Win32_UI_HiDpi",
++] }
++windows = { version = "0.61", features = [
++    "Foundation",
++    "Foundation_Collections",
++    "Globalization",
++    "Graphics_Imaging",
++    "Media_Ocr",
++    "Security_Cryptography",
++    "Storage_Streams",
++    "Win32_Foundation",
++    "Win32_System_Com",
++    "Win32_System_Variant",
++    "Win32_UI_Accessibility",
++    "Win32_UI_WindowsAndMessaging",
++] }
  # Windows: Only parakeet is available due to MSVC runtime library conflicts (MT_StaticRelease vs MD_DynamicRelease)
  # - whisper-cpp: whisper-rs-sys conflicts with tokenizers/esaxx-rs
  # - moonshine: tokenizers/esaxx-rs (static CRT) conflicts with ort (dynamic CRT)
@@ -150,10 +273,10 @@ index 9436942..01a809f 100644
  #[tauri::command]
  pub async fn spawn_command(command: String) -> Result<u32, String> {
 diff --git a/apps/whispering/src-tauri/src/lib.rs b/apps/whispering/src-tauri/src/lib.rs
-index dba53fa..ce76025 100644
+index dba53fa..0ccfe2f 100644
 --- a/apps/whispering/src-tauri/src/lib.rs
 +++ b/apps/whispering/src-tauri/src/lib.rs
-@@ -3,6 +3,14 @@ use tauri::Manager;
+@@ -3,10 +3,23 @@ use tauri::Manager;
  use tauri_plugin_aptabase::EventTracker;
  use tauri_plugin_log::{Target, TargetKind};
  
@@ -162,13 +285,23 @@ index dba53fa..ce76025 100644
 +mod window_state;
 +#[cfg(windows)]
 +mod hotkey_hook;
++pub mod context;
++mod lexicon_http;
++mod lexicon_observer;
 +pub mod overlay;
++pub mod paste;
 +use overlay::{overlay_hide, overlay_set_state};
 +
  pub mod recorder;
  use recorder::commands::{
      cancel_recording, close_recording_session, enumerate_recording_devices,
-@@ -26,6 +34,11 @@ use command::{execute_command, spawn_command};
+-    get_current_recording_id, init_recording_session, start_recording, stop_recording, AppData,
++    get_current_recording_id, init_recording_session, start_recording, stop_recording,
++    update_live_stream_hints, AppData,
+ };
+ 
+ pub mod transcription;
+@@ -26,6 +39,11 @@ use command::{execute_command, spawn_command};
  pub mod markdown_reader;
  use markdown_reader::{bulk_delete_files, count_markdown_files, read_markdown_files};
  
@@ -180,7 +313,7 @@ index dba53fa..ce76025 100644
  #[cfg_attr(mobile, tauri::mobile_entry_point)]
  #[tokio::main]
  pub async fn run() {
-@@ -131,27 +144,91 @@ pub async fn run() {
+@@ -131,27 +149,104 @@ pub async fn run() {
          .plugin(tauri_plugin_updater::Builder::new().build())
          .plugin(tauri_plugin_opener::init())
          .manage(AppData::new())
@@ -253,6 +386,8 @@ index dba53fa..ce76025 100644
  
      // Register command handlers (same for all platforms now)
      let builder = builder.invoke_handler(tauri::generate_handler![
+-        write_text,
+-        simulate_enter_keystroke,
 +        is_analytics_enabled,
 +        window_chrome::show_main_window,
 +        window_chrome::hide_main_window,
@@ -266,8 +401,16 @@ index dba53fa..ce76025 100644
 +        asr_manager::asr_stop,
 +        asr_manager::asr_unload_model,
 +        asr_manager::asr_set_stop_on_exit,
-         write_text,
-         simulate_enter_keystroke,
++        paste::paste_text,
++        paste::write_text,
++        paste::simulate_enter_keystroke,
++        lexicon_http::lexicon_set_config,
++        lexicon_http::lexicon_get_http_status,
++        lexicon_http::lexicon_bridge_ready,
++        lexicon_http::lexicon_agent_learn_reply,
++        lexicon_observer::lexicon_observer_start,
++        lexicon_observer::lexicon_observer_finalize_now,
++        lexicon_observer::lexicon_observer_cancel,
 +        #[cfg(windows)]
 +        hotkey_hook::hotkey_hook_set_bindings,
 +        #[cfg(windows)]
@@ -275,10 +418,23 @@ index dba53fa..ce76025 100644
 +        // Floating status pill overlay
 +        overlay_set_state,
 +        overlay_hide,
++        // Context awareness capture (Track 2)
++        context::context_begin_capture,
++        context::context_finish_capture,
++        context::context_cancel_capture,
++        context::context_get_capabilities,
          // Audio recorder commands
          get_current_recording_id,
          enumerate_recording_devices,
-@@ -178,6 +255,9 @@ pub async fn run() {
+@@ -160,6 +255,7 @@ pub async fn run() {
+         start_recording,
+         stop_recording,
+         cancel_recording,
++        update_live_stream_hints,
+         transcribe_audio_whisper,
+         transcribe_audio_parakeet,
+         transcribe_audio_moonshine,
+@@ -178,6 +274,9 @@ pub async fn run() {
          .expect("error while building tauri application");
  
      app.run(|handler, event| {
@@ -288,19 +444,92 @@ index dba53fa..ce76025 100644
          // Only track events if Aptabase is enabled (key is not empty)
          if !aptabase_key.is_empty() {
              match event {
-@@ -220,6 +300,12 @@ async fn write_text(app: tauri::AppHandle, text: String) -> Result<(), String> {
-     // Small delay to ensure clipboard is updated
-     tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
- 
-+    // If the user clicked the floating pill's stop button and WebView2 briefly grabbed focus,
-+    // restore the previous external window before simulating Ctrl+V.
-+    if overlay::restore_external_focus_if_owned(&app) {
-+        tokio::time::sleep(tokio::time::Duration::from_millis(35)).await;
-+    }
-+
-     // 3. Simulate paste operation using virtual key codes (layout-independent)
-     let mut enigo = Enigo::new(&Settings::default()).map_err(|e| e.to_string())?;
- 
+@@ -193,85 +292,3 @@ pub async fn run() {
+         }
+     });
+ }
+-
+-use enigo::{Direction, Enigo, Key, Keyboard, Settings};
+-use tauri_plugin_clipboard_manager::ClipboardExt;
+-
+-/// Writes text at the cursor position using the clipboard sandwich technique
+-///
+-/// This method preserves the user's existing clipboard content by:
+-/// 1. Saving the current clipboard content
+-/// 2. Writing the new text to clipboard
+-/// 3. Simulating a paste operation (Cmd+V on macOS, Ctrl+V elsewhere)
+-/// 4. Restoring the original clipboard content
+-///
+-/// This approach is faster than typing character-by-character and preserves
+-/// the user's clipboard, making it ideal for inserting transcribed text.
+-#[tauri::command]
+-async fn write_text(app: tauri::AppHandle, text: String) -> Result<(), String> {
+-    // 1. Save current clipboard content
+-    let original_clipboard = app.clipboard().read_text().ok();
+-
+-    // 2. Write new text to clipboard
+-    app.clipboard()
+-        .write_text(&text)
+-        .map_err(|e| format!("Failed to write to clipboard: {}", e))?;
+-
+-    // Small delay to ensure clipboard is updated
+-    tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
+-
+-    // 3. Simulate paste operation using virtual key codes (layout-independent)
+-    let mut enigo = Enigo::new(&Settings::default()).map_err(|e| e.to_string())?;
+-
+-    // Use virtual key codes for V to work with any keyboard layout
+-    #[cfg(target_os = "macos")]
+-    let (modifier, v_key) = (Key::Meta, Key::Other(9)); // Virtual key code for V on macOS
+-    #[cfg(target_os = "windows")]
+-    let (modifier, v_key) = (Key::Control, Key::Other(0x56)); // VK_V on Windows
+-    #[cfg(target_os = "linux")]
+-    let (modifier, v_key) = (Key::Control, Key::Unicode('v')); // Fallback for Linux
+-
+-    // Press modifier + V
+-    enigo
+-        .key(modifier, Direction::Press)
+-        .map_err(|e| format!("Failed to press modifier key: {}", e))?;
+-    enigo
+-        .key(v_key, Direction::Press)
+-        .map_err(|e| format!("Failed to press V key: {}", e))?;
+-
+-    // Release V + modifier (in reverse order for proper cleanup)
+-    enigo
+-        .key(v_key, Direction::Release)
+-        .map_err(|e| format!("Failed to release V key: {}", e))?;
+-    enigo
+-        .key(modifier, Direction::Release)
+-        .map_err(|e| format!("Failed to release modifier key: {}", e))?;
+-
+-    // Small delay to ensure paste completes
+-    tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
+-
+-    // 4. Restore original clipboard content
+-    if let Some(content) = original_clipboard {
+-        app.clipboard()
+-            .write_text(&content)
+-            .map_err(|e| format!("Failed to restore clipboard: {}", e))?;
+-    }
+-
+-    Ok(())
+-}
+-
+-/// Simulates pressing the Enter/Return key
+-///
+-/// This is useful for automatically submitting text in chat applications
+-/// after transcription has been pasted.
+-#[tauri::command]
+-async fn simulate_enter_keystroke() -> Result<(), String> {
+-    let mut enigo = Enigo::new(&Settings::default()).map_err(|e| e.to_string())?;
+-
+-    // Use Direction::Click for a combined press+release action
+-    enigo
+-        .key(Key::Return, Direction::Click)
+-        .map_err(|e| format!("Failed to simulate Enter key: {}", e))?;
+-
+-    Ok(())
+-}
 diff --git a/apps/whispering/src-tauri/src/main.rs b/apps/whispering/src-tauri/src/main.rs
 index 98465b6..28b8b33 100644
 --- a/apps/whispering/src-tauri/src/main.rs
@@ -320,19 +549,42 @@ index 98465b6..28b8b33 100644
      whispering_lib::run()
  }
 diff --git a/apps/whispering/src-tauri/src/recorder/commands.rs b/apps/whispering/src-tauri/src/recorder/commands.rs
-index 3e54127..ea68ee3 100644
+index 3e54127..eb78b6c 100644
 --- a/apps/whispering/src-tauri/src/recorder/commands.rs
 +++ b/apps/whispering/src-tauri/src/recorder/commands.rs
-@@ -34,7 +34,7 @@ pub async fn init_recording_session(
+@@ -1,3 +1,4 @@
++use crate::recorder::live_stream::LiveStreamConfig;
+ use crate::recorder::recorder::{AudioRecording, RecorderState, Result};
+ use std::path::PathBuf;
+ use std::sync::Mutex;
+@@ -33,12 +34,17 @@ pub async fn init_recording_session(
+     recording_id: String,
      output_folder: String,
      sample_rate: Option<u32>,
++    live_config: Option<LiveStreamConfig>,
      state: State<'_, AppData>,
 -    _app_handle: tauri::AppHandle,
 +    app_handle: tauri::AppHandle,
  ) -> Result<()> {
      info!(
-         "Initializing recording session: device={}, id={}, folder={}, sample_rate={:?}",
-@@ -63,7 +63,13 @@ pub async fn init_recording_session(
+-        "Initializing recording session: device={}, id={}, folder={}, sample_rate={:?}",
+-        device_identifier, recording_id, output_folder, sample_rate
++        "Initializing recording session: device={}, id={}, folder={}, sample_rate={:?}, live={}",
++        device_identifier,
++        recording_id,
++        output_folder,
++        sample_rate,
++        live_config.is_some()
+     );
+ 
+     // Use the provided output folder
+@@ -58,12 +64,33 @@ pub async fn init_recording_session(
+         ));
+     }
+ 
+-    // Initialize the session with optional sample rate
++    // Initialize the session with optional sample rate and live ASR config
+     let mut recorder = state
          .recorder
          .lock()
          .map_err(|e| format!("Failed to lock recorder: {}", e))?;
@@ -342,18 +594,55 @@ index 3e54127..ea68ee3 100644
 +        recordings_dir,
 +        recording_id,
 +        sample_rate,
++        live_config,
 +        app_handle,
 +    )
++}
++
++#[tauri::command]
++pub async fn update_live_stream_hints(
++    vocabulary: Option<Vec<String>>,
++    prompt: Option<String>,
++    state: State<'_, AppData>,
++) -> Result<()> {
++    let recorder = state
++        .recorder
++        .lock()
++        .map_err(|e| format!("Failed to lock recorder: {}", e))?;
++    recorder.update_live_hints(vocabulary, prompt);
++    Ok(())
  }
  
  #[tauri::command]
+diff --git a/apps/whispering/src-tauri/src/recorder/mod.rs b/apps/whispering/src-tauri/src/recorder/mod.rs
+index 6ef7a6e..4225913 100644
+--- a/apps/whispering/src-tauri/src/recorder/mod.rs
++++ b/apps/whispering/src-tauri/src/recorder/mod.rs
+@@ -1,11 +1,13 @@
+ pub mod commands;
++pub mod live_stream;
+ pub mod recorder;
+ pub mod wav_writer;
+ 
+ // Export everything from commands for easy access
+ pub use commands::{
+     cancel_recording, close_recording_session, enumerate_recording_devices,
+-    get_current_recording_id, init_recording_session, start_recording, stop_recording, AppData,
++    get_current_recording_id, init_recording_session, start_recording, stop_recording,
++    update_live_stream_hints, AppData,
+ };
+ 
+ // Export key types from recorder
 diff --git a/apps/whispering/src-tauri/src/recorder/recorder.rs b/apps/whispering/src-tauri/src/recorder/recorder.rs
-index 91fbbb6..bda5254 100644
+index 91fbbb6..ad63209 100644
 --- a/apps/whispering/src-tauri/src/recorder/recorder.rs
 +++ b/apps/whispering/src-tauri/src/recorder/recorder.rs
-@@ -1,12 +1,17 @@
+@@ -1,12 +1,20 @@
 -use crate::recorder::wav_writer::WavWriter;
 +use crate::overlay;
++use crate::recorder::live_stream::{
++    send_live_hints, start_live_stream, LiveCmd, LiveStreamConfig,
++};
 +use crate::recorder::wav_writer::{
 +    downmix_f32_to_mono, downmix_i16_to_mono, downmix_u16_to_mono, WavWriter, TARGET_CHANNELS,
 +    TARGET_SAMPLE_RATE,
@@ -373,8 +662,11 @@ index 91fbbb6..bda5254 100644
  
  /// Simple result type using String for errors
  pub type Result<T> = std::result::Result<T, String>;
-@@ -22,19 +27,19 @@ pub struct AudioRecording {
+@@ -20,21 +28,24 @@ pub struct AudioRecording {
+     pub channels: u16,
+     pub duration_seconds: f32,
      pub file_path: Option<String>, // Path to the WAV file
++    pub live_session_id: Option<String>,
  }
  
 -/// Simple recorder commands for worker thread communication
@@ -386,7 +678,8 @@ index 91fbbb6..bda5254 100644
 +/// Audio chunks flow from the real-time CPAL callback without blocking on disk I/O or resampling.
 +enum WorkerMsg {
 +    Start(mpsc::Sender<()>),
-+    Stop(mpsc::Sender<Result<(u32, u16, f32)>>),
++    Stop(mpsc::Sender<Result<(u32, u16, f32, Option<String>)>>),
++    Cancel(mpsc::Sender<()>),
 +    Audio(Vec<f32>),
      Shutdown,
  }
@@ -397,10 +690,11 @@ index 91fbbb6..bda5254 100644
 +    msg_tx: Option<mpsc::Sender<WorkerMsg>>,
      worker_handle: Option<JoinHandle<()>>,
 -    writer: Option<Arc<Mutex<WavWriter>>>,
++    live_hints_tx: Option<tokio::sync::mpsc::Sender<LiveCmd>>,
      is_recording: Arc<AtomicBool>,
      sample_rate: u32,
      channels: u16,
-@@ -44,9 +49,8 @@ pub struct RecorderState {
+@@ -44,9 +55,9 @@ pub struct RecorderState {
  impl RecorderState {
      pub fn new() -> Self {
          Self {
@@ -408,26 +702,28 @@ index 91fbbb6..bda5254 100644
 +            msg_tx: None,
              worker_handle: None,
 -            writer: None,
++            live_hints_tx: None,
              is_recording: Arc::new(AtomicBool::new(false)),
              sample_rate: 0,
              channels: 0,
-@@ -66,13 +70,14 @@ impl RecorderState {
+@@ -66,13 +77,15 @@ impl RecorderState {
          Ok(devices)
      }
  
 -    /// Initialize recording session - creates stream and WAV writer
-+    /// Initialize recording session - creates stream and 16kHz mono Float32 WAV writer
++    /// Initialize recording session - creates stream, 16kHz mono Float32 WAV writer, and optional live ASR tap
      pub fn init_session(
          &mut self,
          device_name: String,
          output_folder: PathBuf,
          recording_id: String,
          preferred_sample_rate: Option<u32>,
++        live_config: Option<LiveStreamConfig>,
 +        app_handle: tauri::AppHandle,
      ) -> Result<()> {
          // Clean up any existing session
          self.close_session()?;
-@@ -84,94 +89,182 @@ impl RecorderState {
+@@ -84,94 +97,250 @@ impl RecorderState {
          let host = cpal::default_host();
          let device = find_device(&host, &device_name)?;
  
@@ -446,6 +742,22 @@ index 91fbbb6..bda5254 100644
 +        let mut writer = WavWriter::new(file_path.clone(), input_sample_rate, input_channels)
              .map_err(|e| format!("Failed to create WAV file: {}", e))?;
 -        let writer = Arc::new(Mutex::new(writer));
++
++        // Optionally spawn non-blocking loopback WebSocket live ASR client
++        let (mut live_tap, live_hints_tx) = if let Some(cfg) = live_config {
++            let preview_handle = app_handle.clone();
++            match start_live_stream(
++                cfg,
++                Arc::new(move |session_id, text| {
++                    overlay::emit_live_text(&preview_handle, &session_id, text);
++                }),
++            ) {
++                Some((tap, hints_tx)) => (Some(tap), Some(hints_tx)),
++                None => (None, None),
++            }
++        } else {
++            (None, None)
++        };
  
          // Create stream config
          let stream_config = cpal::StreamConfig {
@@ -492,6 +804,9 @@ index 91fbbb6..bda5254 100644
                  Ok(s) => s,
                  Err(e) => {
                      error!("Failed to build stream: {}", e);
++                    if let Some(tap) = live_tap.as_mut() {
++                        tap.cancel();
++                    }
 +                    let _ = init_tx.send(Err(e));
                      return;
                  }
@@ -502,6 +817,9 @@ index 91fbbb6..bda5254 100644
 -                error!("Failed to start stream: {}", e);
 +                let msg = format!("Failed to start stream: {}", e);
 +                error!("{}", msg);
++                if let Some(tap) = live_tap.as_mut() {
++                    tap.cancel();
++                }
 +                let _ = init_tx.send(Err(msg));
                  return;
              }
@@ -513,9 +831,10 @@ index 91fbbb6..bda5254 100644
 -            // This blocks but is responsive - no sleeping!
 +            let rms_interval = Duration::from_millis(33);
 +            let mut recording_active = false;
++            let mut cancelled = false;
 +            let mut next_rms_at = Instant::now() + rms_interval;
 +
-+            // Keep thread alive; block when idle, stream audio into resampler+WAV and emit ~30 FPS RMS while recording
++            // Keep thread alive; block when idle, stream audio into resampler+WAV+live tap and emit ~30 FPS RMS while recording
              loop {
 -                match cmd_rx.recv() {
 -                    Ok(RecorderCmd::Start(reply_tx)) => {
@@ -545,11 +864,15 @@ index 91fbbb6..bda5254 100644
                          info!("Recording started");
 -                        let _ = reply_tx.send(()); // Confirm command processed
 +                        let _ = reply_tx.send(());
-+                    }
+                     }
+-                    Ok(RecorderCmd::Stop(reply_tx)) => {
+-                        is_recording.store(false, Ordering::Relaxed);
 +                    Ok(WorkerMsg::Audio(mono)) => {
 +                        if recording_active {
 +                            if let Err(e) = writer.write_mono_f32(&mono) {
 +                                error!("Failed to write resampled audio chunk: {}", e);
++                            } else if let Some(tap) = live_tap.as_mut() {
++                                tap.push_bytes(writer.last_written_pcm_bytes());
 +                            }
 +                            let now = Instant::now();
 +                            if now >= next_rms_at {
@@ -558,9 +881,7 @@ index 91fbbb6..bda5254 100644
 +                                next_rms_at = now + rms_interval;
 +                            }
 +                        }
-                     }
--                    Ok(RecorderCmd::Stop(reply_tx)) => {
--                        is_recording.store(false, Ordering::Relaxed);
++                    }
 +                    Ok(WorkerMsg::Stop(reply_tx)) => {
 +                        is_recording.store(false, Ordering::Release);
 +                        recording_active = false;
@@ -574,6 +895,8 @@ index 91fbbb6..bda5254 100644
 +                                WorkerMsg::Audio(mono) => {
 +                                    if let Err(e) = writer.write_mono_f32(&mono) {
 +                                        error!("Failed to write trailing audio chunk: {}", e);
++                                    } else if let Some(tap) = live_tap.as_mut() {
++                                        tap.push_bytes(writer.last_written_pcm_bytes());
 +                                    }
 +                                }
 +                                WorkerMsg::Shutdown => {
@@ -584,9 +907,26 @@ index 91fbbb6..bda5254 100644
 +                            }
 +                        }
 +
-+                        let result = writer
-+                            .finalize()
-+                            .map(|_| writer.get_metadata())
++                        let finalize_res = writer.finalize();
++                        let live_session_id = if finalize_res.is_ok() {
++                            if let Some(tap) = live_tap.as_mut() {
++                                tap.push_bytes(writer.last_written_pcm_bytes());
++                                tap.finish_stop()
++                            } else {
++                                None
++                            }
++                        } else {
++                            if let Some(tap) = live_tap.as_mut() {
++                                tap.cancel();
++                            }
++                            None
++                        };
++
++                        let result = finalize_res
++                            .map(|_| {
++                                let (sr, ch, dur) = writer.get_metadata();
++                                (sr, ch, dur, live_session_id)
++                            })
 +                            .map_err(|e| format!("Failed to finalize WAV: {}", e));
                          info!("Recording stopped");
 -                        let _ = reply_tx.send(()); // Confirm command processed
@@ -595,10 +935,26 @@ index 91fbbb6..bda5254 100644
 +                            info!("Shutting down audio worker");
 +                            break;
 +                        }
++                    }
++                    Ok(WorkerMsg::Cancel(reply_tx)) => {
++                        is_recording.store(false, Ordering::Release);
++                        cancelled = true;
++                        level_bits.store(0, Ordering::Relaxed);
++                        overlay::emit_level(&app_handle, 0.0);
++                        writer.abort();
++                        if let Some(tap) = live_tap.as_mut() {
++                            tap.cancel();
++                        }
++                        info!("Recording cancelled in worker");
++                        let _ = reply_tx.send(());
++                        break;
                      }
 -                    Ok(RecorderCmd::Shutdown) | Err(_) => {
 +                    Ok(WorkerMsg::Shutdown) | Err(_) => {
 +                        is_recording.store(false, Ordering::Release);
++                        if let Some(tap) = live_tap.as_mut() {
++                            tap.cancel();
++                        }
                          info!("Shutting down audio worker");
                          break;
                      }
@@ -606,9 +962,11 @@ index 91fbbb6..bda5254 100644
              }
 -            // Stream automatically drops here
 +
-+            // Stop CPAL stream first so no more callbacks run while writer finalizes and closes the file.
++            // Stop CPAL stream first so no more callbacks run while writer closes the file.
 +            drop(stream);
-+            let _ = writer.finalize();
++            if !cancelled {
++                let _ = writer.finalize();
++            }
 +            drop(writer);
          });
  
@@ -634,6 +992,7 @@ index 91fbbb6..bda5254 100644
 -        self.writer = Some(writer);
 -        self.sample_rate = sample_rate;
 -        self.channels = channels;
++        self.live_hints_tx = live_hints_tx;
 +        self.sample_rate = TARGET_SAMPLE_RATE;
 +        self.channels = TARGET_CHANNELS;
          self.file_path = Some(file_path);
@@ -641,12 +1000,17 @@ index 91fbbb6..bda5254 100644
          info!(
 -            "Recording session initialized: {} Hz, {} channels, file: {:?}",
 -            sample_rate, channels, self.file_path
-+            "Recording session initialized: capture {} Hz {} ch -> WAV {} Hz {} ch f32, file: {:?}",
-+            input_sample_rate, input_channels, self.sample_rate, self.channels, self.file_path
++            "Recording session initialized: capture {} Hz {} ch -> WAV {} Hz {} ch f32, file: {:?}, live={}",
++            input_sample_rate,
++            input_channels,
++            self.sample_rate,
++            self.channels,
++            self.file_path,
++            self.live_hints_tx.is_some()
          );
  
          Ok(())
-@@ -179,11 +272,10 @@ impl RecorderState {
+@@ -179,11 +348,10 @@ impl RecorderState {
  
      /// Start recording - send command to worker thread and wait for confirmation
      pub fn start_recording(&mut self) -> Result<()> {
@@ -660,16 +1024,17 @@ index 91fbbb6..bda5254 100644
              reply_rx
                  .recv()
                  .map_err(|e| format!("Failed to receive start confirmation: {}", e))?;
-@@ -193,27 +285,15 @@ impl RecorderState {
+@@ -193,29 +361,18 @@ impl RecorderState {
          Ok(())
      }
  
 -    /// Stop recording - return file info
-+    /// Stop recording - flush resampler, finalize WAV, and return file info
++    /// Stop recording - flush resampler, finalize WAV, and return file + live session info
      pub fn stop_recording(&mut self) -> Result<AudioRecording> {
 -        // Send stop command to worker thread and wait for confirmation
 -        if let Some(tx) = &self.cmd_tx {
-+        let (sample_rate, channels, duration) = if let Some(tx) = &self.msg_tx {
++        self.live_hints_tx = None;
++        let (sample_rate, channels, duration, live_session_id) = if let Some(tx) = &self.msg_tx {
              let (reply_tx, reply_rx) = mpsc::channel();
 -            tx.send(RecorderCmd::Stop(reply_tx))
 +            tx.send(WorkerMsg::Stop(reply_tx))
@@ -690,18 +1055,44 @@ index 91fbbb6..bda5254 100644
 -            w.get_metadata()
 +                .map_err(|e| format!("Failed to receive stop confirmation: {}", e))??
          } else {
-             (self.sample_rate, self.channels, 0.0)
+-            (self.sample_rate, self.channels, 0.0)
++            (self.sample_rate, self.channels, 0.0, None)
          };
-@@ -237,42 +317,41 @@ impl RecorderState {
-     /// Cancel recording - stop and delete the file
+ 
+         let file_path = self
+@@ -223,7 +380,10 @@ impl RecorderState {
+             .as_ref()
+             .map(|p| p.to_string_lossy().to_string());
+ 
+-        info!("Recording stopped: {:.2}s, file: {:?}", duration, file_path);
++        info!(
++            "Recording stopped: {:.2}s, file: {:?}, live_session: {:?}",
++            duration, file_path, live_session_id
++        );
+ 
+         Ok(AudioRecording {
+             audio_data: Vec::new(), // Empty for file-based recording
+@@ -231,48 +391,57 @@ impl RecorderState {
+             channels,
+             duration_seconds: duration,
+             file_path,
++            live_session_id,
+         })
+     }
+ 
+-    /// Cancel recording - stop and delete the file
++    /// Cancel recording - abort WAV writer + live WS immediately and delete the file
      pub fn cancel_recording(&mut self) -> Result<()> {
-         // Send stop command
+-        // Send stop command
 -        if let Some(tx) = &self.cmd_tx {
++        self.live_hints_tx = None;
++        // Send cancel command (aborts writer without flushing/seeking and cancels live ASR immediately)
 +        if let Some(tx) = &self.msg_tx {
              let (reply_tx, reply_rx) = mpsc::channel();
 -            let _ = tx.send(RecorderCmd::Stop(reply_tx));
-+            let _ = tx.send(WorkerMsg::Stop(reply_tx));
-             let _ = reply_rx.recv(); // Wait for confirmation but ignore errors during cancel
+-            let _ = reply_rx.recv(); // Wait for confirmation but ignore errors during cancel
++            let _ = tx.send(WorkerMsg::Cancel(reply_tx));
++            let _ = reply_rx.recv();
          }
  
 +        // Capture file path before close_session() drops WavWriter and closes the OS file handle.
@@ -725,8 +1116,16 @@ index 91fbbb6..bda5254 100644
          Ok(())
      }
  
++    /// Forward mid-recording vocabulary/prompt hints (Track 2 async OCR / cold dict cache) to live WS.
++    pub fn update_live_hints(&self, vocabulary: Option<Vec<String>>, prompt: Option<String>) {
++        if let Some(tx) = &self.live_hints_tx {
++            send_live_hints(tx, vocabulary, prompt);
++        }
++    }
++
      /// Close the recording session
      pub fn close_session(&mut self) -> Result<()> {
++        self.live_hints_tx = None;
          // Send shutdown command to worker thread
 -        if let Some(tx) = self.cmd_tx.take() {
 -            let _ = tx.send(RecorderCmd::Shutdown);
@@ -750,7 +1149,7 @@ index 91fbbb6..bda5254 100644
  
          // Clear state
          self.file_path = None;
-@@ -326,7 +405,7 @@ fn get_optimal_config(
+@@ -326,7 +495,7 @@ fn get_optimal_config(
      preferred_sample_rate: Option<u32>,
  ) -> Result<cpal::SupportedStreamConfig> {
      // Use preferred sample rate or default to 16kHz for voice
@@ -759,7 +1158,7 @@ index 91fbbb6..bda5254 100644
  
      let configs: Vec<_> = device
          .supported_input_configs()
-@@ -411,25 +490,48 @@ fn get_optimal_config(
+@@ -411,25 +580,48 @@ fn get_optimal_config(
      best_config.ok_or_else(|| "Failed to find suitable audio configuration".to_string())
  }
  
@@ -814,7 +1213,7 @@ index 91fbbb6..bda5254 100644
                      }
                  },
                  err_fn,
-@@ -440,10 +542,17 @@ fn build_input_stream(
+@@ -440,10 +632,17 @@ fn build_input_stream(
              .build_input_stream(
                  config,
                  move |data: &[i16], _: &_| {
@@ -836,7 +1235,7 @@ index 91fbbb6..bda5254 100644
                      }
                  },
                  err_fn,
-@@ -454,10 +563,17 @@ fn build_input_stream(
+@@ -454,10 +653,17 @@ fn build_input_stream(
              .build_input_stream(
                  config,
                  move |data: &[u16], _: &_| {
@@ -859,7 +1258,7 @@ index 91fbbb6..bda5254 100644
                  },
                  err_fn,
 diff --git a/apps/whispering/src-tauri/src/recorder/wav_writer.rs b/apps/whispering/src-tauri/src/recorder/wav_writer.rs
-index b4c5aee..6482823 100644
+index b4c5aee..79a6598 100644
 --- a/apps/whispering/src-tauri/src/recorder/wav_writer.rs
 +++ b/apps/whispering/src-tauri/src/recorder/wav_writer.rs
 @@ -1,52 +1,406 @@
@@ -1289,7 +1688,7 @@ index b4c5aee..6482823 100644
          writer.write_all(&block_align.to_le_bytes())?;
          writer.write_all(&bits_per_sample.to_le_bytes())?;
  
-@@ -58,34 +412,45 @@ impl WavWriter {
+@@ -58,34 +412,46 @@ impl WavWriter {
          writer.flush()?;
  
          info!(
@@ -1333,6 +1732,7 @@ index b4c5aee..6482823 100644
 -            self.writer.write_all(&sample.to_le_bytes())?;
 +    /// Write mono f32 samples at `input_sample_rate` through the streaming resampler.
 +    pub fn write_mono_f32(&mut self, mono_samples: &[f32]) -> io::Result<()> {
++        self.wav_bytes_scratch.clear();
 +        if mono_samples.is_empty() || self.finalized {
 +            return Ok(());
          }
@@ -1347,7 +1747,7 @@ index b4c5aee..6482823 100644
          if self.last_header_update.elapsed().as_secs() >= 1 {
              self.update_headers()?;
              self.last_header_update = Instant::now();
-@@ -94,106 +459,121 @@ impl WavWriter {
+@@ -94,106 +460,135 @@ impl WavWriter {
          Ok(())
      }
  
@@ -1457,6 +1857,7 @@ index b4c5aee..6482823 100644
 -    /// Finalize the WAV file with correct headers
 +    /// Flush remaining resampler tail and finalize WAV headers (idempotent).
      pub fn finalize(&mut self) -> io::Result<()> {
++        self.wav_bytes_scratch.clear();
 +        if self.finalized {
 +            return Ok(());
 +        }
@@ -1483,6 +1884,19 @@ index b4c5aee..6482823 100644
      }
  
 -    /// Get the current duration in seconds
++    /// Exact sanitized 16kHz mono IEEE Float32 (`<f4`) bytes written by the most recent
++    /// `write_mono_f32` or `finalize` call. Guaranteed bit-identical to the WAV `data` chunk.
++    pub fn last_written_pcm_bytes(&self) -> &[u8] {
++        &self.wav_bytes_scratch
++    }
++
++    /// Abort writing on user cancel so neither worker exit nor `Drop` flushes or seeks
++    /// a WAV file that is about to be deleted.
++    pub fn abort(&mut self) {
++        self.finalized = true;
++        self.wav_bytes_scratch.clear();
++    }
++
 +    /// Get the current output duration in seconds.
      pub fn get_duration_seconds(&self) -> f32 {
 -        self.samples_written as f32 / (self.sample_rate as f32 * self.channels as f32)
@@ -1514,7 +1928,7 @@ index b4c5aee..6482823 100644
      pub fn flush(&mut self) -> io::Result<()> {
          self.writer.flush()
      }
-@@ -201,10 +581,306 @@ impl WavWriter {
+@@ -201,10 +596,357 @@ impl WavWriter {
  
  impl Drop for WavWriter {
      fn drop(&mut self) {
@@ -1822,12 +2236,63 @@ index b4c5aee..6482823 100644
 +        std::fs::remove_file(&path).unwrap();
 +        assert!(!path.exists());
 +    }
++
++    #[test]
++    fn tap_bytes_match_wav_data_chunk_bit_for_bit() {
++        let dir = tempfile::tempdir().unwrap();
++        let path = dir.path().join("tap_parity.wav");
++        let input = sine_wave(750.0, 48_000, 48_000, 0.35);
++
++        let mut tapped = Vec::<u8>::new();
++        {
++            let mut writer = WavWriter::new(path.clone(), 48_000, 1).unwrap();
++            let mut pos = 0;
++            for chunk_len in [137usize, 512, 1023, 2048, 333] {
++                while pos < input.len() {
++                    let take = chunk_len.min(input.len() - pos);
++                    writer.write_mono_f32(&input[pos..pos + take]).unwrap();
++                    tapped.extend_from_slice(writer.last_written_pcm_bytes());
++                    pos += take;
++                    break;
++                }
++            }
++            if pos < input.len() {
++                writer.write_mono_f32(&input[pos..]).unwrap();
++                tapped.extend_from_slice(writer.last_written_pcm_bytes());
++            }
++            writer.finalize().unwrap();
++            tapped.extend_from_slice(writer.last_written_pcm_bytes());
++        }
++
++        let raw_wav = std::fs::read(&path).unwrap();
++        assert!(raw_wav.len() > 44);
++        assert_eq!(&raw_wav[36..40], b"data");
++        let wav_data = &raw_wav[44..];
++        assert_eq!(tapped.len(), wav_data.len());
++        assert_eq!(tapped.as_slice(), wav_data);
++    }
++
++    #[test]
++    fn abort_skips_finalize_on_cancel_drop() {
++        let dir = tempfile::tempdir().unwrap();
++        let path = dir.path().join("aborted.wav");
++        {
++            let mut writer = WavWriter::new(path.clone(), 16_000, 1).unwrap();
++            writer.write_mono_f32(&[0.1, 0.2, 0.3, 0.4]).unwrap();
++            writer.abort();
++            assert!(writer.last_written_pcm_bytes().is_empty());
++        }
++        let raw_wav = std::fs::read(&path).unwrap();
++        // RIFF size placeholder (0xFFFFFFFF) was never finalized/rewritten
++        assert_eq!(&raw_wav[4..8], &[0xFF, 0xFF, 0xFF, 0xFF]);
++        std::fs::remove_file(&path).unwrap();
++    }
 +}
 diff --git a/apps/whispering/src-tauri/tauri.conf.json b/apps/whispering/src-tauri/tauri.conf.json
-index 4da62a1..afa5421 100644
+index 4da62a1..cab69af 100644
 --- a/apps/whispering/src-tauri/tauri.conf.json
 +++ b/apps/whispering/src-tauri/tauri.conf.json
-@@ -8,10 +8,16 @@
+@@ -8,10 +8,17 @@
  	"bundle": {
  		"active": true,
  		"category": "Productivity",
@@ -1843,12 +2308,13 @@ index 4da62a1..afa5421 100644
 +		],
 +		"resources": {
 +			"resources/asr_server/server.py": "asr_server/server.py",
++			"resources/asr_server/live_asr.py": "asr_server/live_asr.py",
 +			"resources/asr_server/models.json": "asr_server/models.json"
 +		},
  		"icon": [
  			"icons/32x32.png",
  			"icons/128x128.png",
-@@ -19,14 +25,13 @@
+@@ -19,14 +26,13 @@
  			"icons/icon.icns",
  			"icons/icon.ico"
  		],
@@ -1866,7 +2332,7 @@ index 4da62a1..afa5421 100644
  		},
  		"linux": {
  			"appimage": {
-@@ -52,22 +57,29 @@
+@@ -52,22 +58,29 @@
  	"identifier": "com.bradenwong.whispering",
  	"plugins": {
  		"updater": {
@@ -3471,28 +3937,187 @@ index 917284c..a93a59b 100644
 +	},
  };
 diff --git a/apps/whispering/src/lib/query/isomorphic/actions.ts b/apps/whispering/src/lib/query/isomorphic/actions.ts
-index b616a8e..b015545 100644
+index b616a8e..3f28202 100644
 --- a/apps/whispering/src/lib/query/isomorphic/actions.ts
 +++ b/apps/whispering/src/lib/query/isomorphic/actions.ts
-@@ -1,14 +1,16 @@
+@@ -1,14 +1,58 @@
  import { nanoid } from 'nanoid/non-secure';
 -import { Ok } from 'wellcrafted/result';
 +import { Ok, type Result } from 'wellcrafted/result';
  import { defineMutation } from '$lib/query/client';
  import { WhisperingErr } from '$lib/result';
- import { DbServiceErr } from '$lib/services/isomorphic/db';
+-import { DbServiceErr } from '$lib/services/isomorphic/db';
++import { services } from '$lib/services';
++import type {
++	ActiveContextCapture,
++	OcrReadyEvent,
++} from '$lib/services/isomorphic/context/service';
++import { parseExcludedProcessNames } from '$lib/services/isomorphic/context/service';
++import {
++	extractContextHomophoneHints,
++	extractContextTerms,
++} from '$lib/services/isomorphic/context/term-extractor';
++import type { RecordingContextSnapshot } from '$lib/services/isomorphic/context/types';
++import { DbServiceErr, type Recording } from '$lib/services/isomorphic/db';
++import { hasDictionaryRecallCandidate } from '$lib/services/isomorphic/dictionary/recall';
++import type { DictionaryStore } from '$lib/services/isomorphic/dictionary/schema';
++import { applyPunctuationStyle } from '$lib/services/isomorphic/polish/punctuation';
++import {
++	analyzePolishLevel,
++	normalizeSpokenVersions,
++	resolveAppTransformationId,
++	resolvePunctuationStyle,
++} from '$lib/services/isomorphic/polish/router';
++import { adjustSmartPunctuation } from '$lib/services/isomorphic/polish/smart-punctuation';
  import { settings } from '$lib/stores/settings.svelte';
-+import { setOverlayState } from '$lib/overlay/overlayWindow.tauri';
++import {
++	getOverlaySequence,
++	setOverlayState,
++	setOverlayStateIfSequence,
++} from '$lib/overlay/overlayWindow.tauri';
++import {
++	attachLateReadOverlayHandler,
++	type DeliveryOutcome,
++	emitPasteCompleted,
++	isPasteSuccessfulStatus,
++	registerLateReadWatch,
++	resolveTransformationFailureFallbackPlan,
++} from '$lib/services/isomorphic/text/paste-events';
  import { vadRecorder } from '$lib/stores/vad-recorder.svelte';
  import * as transformClipboardWindow from '$routes/transform-clipboard/transformClipboardWindow.tauri';
  import { rpc } from '..';
++import { lastDictation } from '$lib/stores/last-dictation.svelte';
  import { db } from './db';
- import { delivery } from './delivery';
-+import { trackRecordingPipeline } from './dictionary';
+-import { delivery } from './delivery';
++import {
++	delivery,
++	resolveOverlayFeedback,
++	shouldDeferTranscriptionDelivery,
++} from './delivery';
++import {
++	applyAutoApplyForRecording,
++	finalizePendingEditObservation,
++	trackRecordingPipeline,
++} from './dictionary';
  import { notify } from './notify';
  import { recorder } from './recorder';
  import { sound } from './sound';
-@@ -41,24 +43,31 @@ let manualRecordingStartTime: number | null = null;
+@@ -25,8 +69,113 @@ import { transformer } from './transformer';
+  * the end of the operation chain.
+  */
+ 
+-// Track manual recording start time for duration calculation
++// Track manual recording start time, active context capture, and live-ASR session hints snapshot
+ let manualRecordingStartTime: number | null = null;
++let activeManualContextCapture: ActiveContextCapture | null = null;
++let activeVadContextCapture: ActiveContextCapture | null = null;
++let activeLiveRecordingId: string | null = null;
++let activeLiveBaseStore: DictionaryStore | null = null;
++let activeLiveExtraVocabulary: string[] = [];
++let ocrReadyListenerInit: Promise<void> | null = null;
++
++function clearActiveLiveSessionState() {
++	activeLiveRecordingId = null;
++	activeLiveBaseStore = null;
++	activeLiveExtraVocabulary = [];
++}
++
++function ensureOcrReadyListener() {
++	if (ocrReadyListenerInit) return;
++	ocrReadyListenerInit = services.context
++		.listenOcrReady((payload: OcrReadyEvent) => {
++			const isManual =
++				activeManualContextCapture?.captureId === payload.captureId;
++			const active = isManual
++				? activeManualContextCapture
++				: activeVadContextCapture?.captureId === payload.captureId
++					? activeVadContextCapture
++					: null;
++			if (!active) return;
++
++			void (async () => {
++				let baseStore = isManual ? activeLiveBaseStore : null;
++				if (!baseStore) {
++					const { data: loaded } = await services.dictionary.load();
++					baseStore = loaded ?? null;
++				}
++				const blocklist = baseStore?.blocklist ?? [];
++				const extra = extractContextTerms(
++					{
++						windowTitle: active.tier1Snapshot.windowTitle,
++						screenText: payload.screenText,
++					},
++					{ limit: 24, blocklist },
++				);
++				if (
++					isManual &&
++					activeManualContextCapture?.captureId === payload.captureId
++				) {
++					activeLiveExtraVocabulary = extra;
++					if (activeLiveRecordingId) {
++						transcription.updateLiveStreamHints({
++							baseStore,
++							extraVocabulary: extra,
++						});
++					}
++				}
++			})();
++		})
++		.then(() => undefined)
++		.catch(() => {
++			ocrReadyListenerInit = null;
++		});
++}
++
++async function beginRecordingContextCapture(): Promise<ActiveContextCapture | null> {
++	ensureOcrReadyListener();
++	const capture = await services.context.beginCapture({
++		captureForeground: settings.value['context.captureForegroundApp'],
++		ocrEnabled: settings.value['context.ocr.enabled'],
++		uiaEnabled: settings.value['context.uia.enabled'],
++		excludeProcessNames: parseExcludedProcessNames(
++			settings.value['context.ocr.excludeProcessNames'],
++		),
++	});
++	return capture;
++}
++
++async function finishRecordingContextCapture(
++	capture: ActiveContextCapture | null,
++	frozenStore?: DictionaryStore | null,
++	fallbackExtraVocabulary: readonly string[] = [],
++): Promise<{
++	context: RecordingContextSnapshot | null;
++	extraVocabulary: string[];
++}> {
++	if (!capture) {
++		return {
++			context: null,
++			extraVocabulary: [...fallbackExtraVocabulary],
++		};
++	}
++	let dictStore = frozenStore ?? null;
++	if (!dictStore) {
++		const { data: loaded } = await services.dictionary.load();
++		dictStore = loaded ?? null;
++	}
++	const blocklist = dictStore?.blocklist ?? [];
++	const graceMs = settings.value['context.ocr.enabled'] ? 120 : 0;
++	const finished =
++		(await services.context.finishCapture(capture.captureId, {
++			graceMs,
++			blocklist,
++		})) ?? capture.tier1Snapshot;
++	const extraVocabulary =
++		finished.asrContextVocabulary.length > 0
++			? finished.asrContextVocabulary
++			: [...fallbackExtraVocabulary];
++	return { context: finished, extraVocabulary };
++}
+ 
+ /**
+  * Mutex flag to prevent concurrent recording operations.
+@@ -41,43 +190,98 @@ let manualRecordingStartTime: number | null = null;
   * when the core operation completes (after the recorder service call returns).
   */
  let isRecordingOperationBusy = false;
@@ -3514,7 +4139,28 @@ index b616a8e..b015545 100644
  		isRecordingOperationBusy = true;
 +		pendingStopAfterStart = false;
 +		pendingCancelAfterStart = false;
-+		setOverlayState('preparing');
++		clearActiveLiveSessionState();
++
++		// Capture foreground app/window synchronously BEFORE overlay rendering or focus shift
++		activeManualContextCapture = await beginRecordingContextCapture();
++		// Track 4: enqueue post-paste edit finalization IMMEDIATELY AFTER Track 2 context_begin_capture on the FIFO MTA worker (#19)
++		void finalizePendingEditObservation();
++		const initialTitleVocab =
++			activeManualContextCapture?.tier1Snapshot.asrContextVocabulary ?? [];
++
++		const recordingId = nanoid();
++		const { liveConfig, frozenBaseStore, hydrateColdCache } =
++			transcription.prepareLocalLiveStream(recordingId, initialTitleVocab);
++		activeLiveRecordingId = recordingId;
++		activeLiveBaseStore = frozenBaseStore;
++		activeLiveExtraVocabulary = [...initialTitleVocab];
++		const livePreviewEnabled =
++			Boolean(liveConfig) && settings.value['overlay.livePreview'];
++
++		setOverlayState('preparing', {
++			livePreview: livePreviewEnabled,
++			sessionId: recordingId,
++		});
 +		// Fire-and-forget ASR warmup immediately on hotkey press so cold GPU load overlaps with speech
 +		transcription.warmupSelectedService();
  
@@ -3528,17 +4174,46 @@ index b616a8e..b015545 100644
  			description: 'Setting up your recording environment...',
  		});
  
-@@ -69,6 +78,9 @@ const startManualRecording = defineMutation({
+ 		const { data: deviceAcquisitionOutcome, error: startRecordingError } =
+-			await recorder.startRecording.execute({ toastId });
++			await recorder.startRecording.execute({
++				toastId,
++				recordingId,
++				liveConfig,
++			});
+ 
+ 		// Release mutex after the actual start operation completes
  		isRecordingOperationBusy = false;
  
  		if (startRecordingError) {
 +			pendingStopAfterStart = false;
 +			pendingCancelAfterStart = false;
++			if (activeManualContextCapture) {
++				void services.context.cancelCapture(
++					activeManualContextCapture.captureId,
++				);
++				activeManualContextCapture = null;
++			}
++			clearActiveLiveSessionState();
 +			setOverlayState('error', { label: '启动录音失败', autoHideMs: 2200 });
  			notify.error.execute({ id: toastId, ...startRecordingError });
  			return Ok(undefined);
  		}
-@@ -77,7 +89,7 @@ const startManualRecording = defineMutation({
+ 
++		// Cold dictionary cache hydration (non-blocking, zero start latency; OCR hints flow via ensureOcrReadyListener)
++		if (liveConfig && hydrateColdCache) {
++			void hydrateColdCache().then((loadedStore) => {
++				if (loadedStore && activeLiveRecordingId === recordingId) {
++					activeLiveBaseStore = loadedStore;
++					transcription.updateLiveStreamHints({
++						baseStore: loadedStore,
++						extraVocabulary: activeLiveExtraVocabulary,
++					});
++				}
++			});
++		}
++
+ 		switch (deviceAcquisitionOutcome.outcome) {
  			case 'success': {
  				notify.success.execute({
  					id: toastId,
@@ -3547,7 +4222,7 @@ index b616a8e..b015545 100644
  					description: 'Speak now and stop recording when done',
  				});
  				break;
-@@ -92,7 +104,7 @@ const startManualRecording = defineMutation({
+@@ -92,7 +296,7 @@ const startManualRecording = defineMutation({
  					case 'no-device-selected': {
  						notify.info.execute({
  							id: toastId,
@@ -3556,7 +4231,7 @@ index b616a8e..b015545 100644
  							description:
  								'No microphone was selected, so we automatically connected to an available one. You can update your selection in settings.',
  							action: {
-@@ -106,7 +118,7 @@ const startManualRecording = defineMutation({
+@@ -106,7 +310,7 @@ const startManualRecording = defineMutation({
  					case 'preferred-device-unavailable': {
  						notify.info.execute({
  							id: toastId,
@@ -3565,7 +4240,7 @@ index b616a8e..b015545 100644
  							description:
  								"Your previously selected microphone wasn't found, so we automatically connected to an available one.",
  							action: {
-@@ -122,6 +134,18 @@ const startManualRecording = defineMutation({
+@@ -122,6 +326,22 @@ const startManualRecording = defineMutation({
  		}
  		// Track start time for duration calculation
  		manualRecordingStartTime = Date.now();
@@ -3580,11 +4255,15 @@ index b616a8e..b015545 100644
 +			console.info('Executing deferred stop after start');
 +			return await stopManualRecording.execute(undefined);
 +		}
-+		setOverlayState('recording', { startedAt: manualRecordingStartTime });
++		setOverlayState('recording', {
++			startedAt: manualRecordingStartTime,
++			livePreview: livePreviewEnabled,
++			sessionId: recordingId,
++		});
  		console.info('Recording started');
  		sound.playSoundIfEnabled.execute('manual-start');
  		return Ok(undefined);
-@@ -131,9 +155,12 @@ const startManualRecording = defineMutation({
+@@ -131,9 +351,12 @@ const startManualRecording = defineMutation({
  const stopManualRecording = defineMutation({
  	mutationKey: ['commands', 'stopManualRecording'] as const,
  	mutationFn: async () => {
@@ -3599,16 +4278,36 @@ index b616a8e..b015545 100644
  			return Ok(undefined);
  		}
  		isRecordingOperationBusy = true;
-@@ -153,6 +180,8 @@ const stopManualRecording = defineMutation({
+@@ -152,16 +375,35 @@ const stopManualRecording = defineMutation({
+ 		// This allows new recordings to start while pipeline runs
  		isRecordingOperationBusy = false;
  
++		const frozenDictionaryStore = activeLiveBaseStore;
++		const fallbackExtraVocabulary = activeLiveExtraVocabulary;
++		clearActiveLiveSessionState();
++
  		if (stopRecordingError) {
 +			manualRecordingStartTime = null;
++			if (activeManualContextCapture) {
++				void services.context.cancelCapture(
++					activeManualContextCapture.captureId,
++				);
++				activeManualContextCapture = null;
++			}
 +			setOverlayState('error', { label: '停止录音失败', autoHideMs: 1800 });
  			notify.error.execute({ id: toastId, ...stopRecordingError });
  			return Ok(undefined);
  		}
-@@ -161,7 +190,7 @@ const stopManualRecording = defineMutation({
+ 
+-		const { blob, recordingId } = data;
++		const { blob, recordingId, liveSessionId } = data;
++		const captureToFinish = activeManualContextCapture;
++		activeManualContextCapture = null;
++		const { context, extraVocabulary } = await finishRecordingContextCapture(
++			captureToFinish,
++			frozenDictionaryStore,
++			fallbackExtraVocabulary,
++		);
  
  		notify.success.execute({
  			id: toastId,
@@ -3617,16 +4316,22 @@ index b616a8e..b015545 100644
  			description: 'Your recording has been saved',
  		});
  		console.info('Recording stopped');
-@@ -185,7 +214,7 @@ const stopManualRecording = defineMutation({
+@@ -184,9 +426,13 @@ const stopManualRecording = defineMutation({
+ 		await processRecordingPipeline({
  			blob,
  			recordingId,
++			liveSessionId,
++			extraVocabulary,
++			frozenDictionaryStore,
  			toastId,
 -			completionTitle: '✨ Recording Complete!',
 +			completionTitle: 'Recording Complete!',
  			completionDescription: 'Recording saved and session closed successfully',
++			context,
  		});
  
-@@ -203,14 +232,15 @@ const startVadRecording = defineMutation({
+ 		return Ok(undefined);
+@@ -203,22 +449,31 @@ const startVadRecording = defineMutation({
  		console.info('Starting voice activated capture');
  		notify.loading.execute({
  			id: toastId,
@@ -3637,6 +4342,10 @@ index b616a8e..b015545 100644
  		const { data: deviceAcquisitionOutcome, error: startActiveListeningError } =
  			await vadRecorder.startActiveListening({
  				onSpeechStart: () => {
++					void beginRecordingContextCapture().then((capture) => {
++						activeVadContextCapture = capture;
++						void finalizePendingEditObservation();
++					});
 +					transcription.warmupSelectedService();
  					notify.success.execute({
 -						title: '🎙️ Speech started',
@@ -3644,8 +4353,12 @@ index b616a8e..b015545 100644
  						description: 'Recording started. Speak clearly and loudly.',
  					});
  				},
-@@ -218,7 +248,7 @@ const startVadRecording = defineMutation({
+ 				onSpeechEnd: async (blob) => {
  					const toastId = nanoid();
++					const captureToFinish = activeVadContextCapture;
++					activeVadContextCapture = null;
++					const { context, extraVocabulary } =
++						await finishRecordingContextCapture(captureToFinish);
  					notify.success.execute({
  						id: toastId,
 -						title: '🎙️ Voice activated speech captured',
@@ -3653,7 +4366,7 @@ index b616a8e..b015545 100644
  						description: 'Your voice activated speech has been captured.',
  					});
  					console.info('Voice activated speech captured');
-@@ -234,7 +264,7 @@ const startVadRecording = defineMutation({
+@@ -234,9 +489,11 @@ const startVadRecording = defineMutation({
  					await processRecordingPipeline({
  						blob,
  						toastId,
@@ -3661,8 +4374,12 @@ index b616a8e..b015545 100644
 +						completionTitle: 'Voice activated capture complete!',
  						completionDescription:
  							'Voice activated capture complete! Ready for another take',
++						context,
++						extraVocabulary,
  					});
-@@ -250,7 +280,7 @@ const startVadRecording = defineMutation({
+ 				},
+ 			});
+@@ -250,7 +507,7 @@ const startVadRecording = defineMutation({
  			case 'success': {
  				notify.success.execute({
  					id: toastId,
@@ -3671,7 +4388,7 @@ index b616a8e..b015545 100644
  					description: 'Your voice activated capture has been started.',
  				});
  				break;
-@@ -264,7 +294,7 @@ const startVadRecording = defineMutation({
+@@ -264,7 +521,7 @@ const startVadRecording = defineMutation({
  					case 'no-device-selected': {
  						notify.info.execute({
  							id: toastId,
@@ -3680,7 +4397,7 @@ index b616a8e..b015545 100644
  							description:
  								'No microphone was selected for VAD, so we automatically connected to an available one. You can update your selection in settings.',
  							action: {
-@@ -278,7 +308,7 @@ const startVadRecording = defineMutation({
+@@ -278,7 +535,7 @@ const startVadRecording = defineMutation({
  					case 'preferred-device-unavailable': {
  						notify.info.execute({
  							id: toastId,
@@ -3689,7 +4406,7 @@ index b616a8e..b015545 100644
  							description:
  								"Your previously selected VAD microphone wasn't found, so we automatically connected to an available one.",
  							action: {
-@@ -315,7 +345,7 @@ const stopVadRecording = defineMutation({
+@@ -315,7 +572,7 @@ const stopVadRecording = defineMutation({
  		}
  		notify.success.execute({
  			id: toastId,
@@ -3698,7 +4415,7 @@ index b616a8e..b015545 100644
  			description: 'Your voice activated capture has been stopped.',
  		});
  		sound.playSoundIfEnabled.execute('vad-stop');
-@@ -350,10 +380,13 @@ export const commands = {
+@@ -350,10 +607,13 @@ export const commands = {
  	cancelManualRecording: defineMutation({
  		mutationKey: ['commands', 'cancelManualRecording'] as const,
  		mutationFn: async () => {
@@ -3714,7 +4431,27 @@ index b616a8e..b015545 100644
  				);
  				return Ok(undefined);
  			}
-@@ -377,6 +410,8 @@ export const commands = {
+@@ -365,11 +625,19 @@ export const commands = {
+ 				title: '⏸️ Canceling recording...',
+ 				description: 'Cleaning up recording session...',
+ 			});
++			if (activeManualContextCapture) {
++				void services.context.cancelCapture(
++					activeManualContextCapture.captureId,
++				);
++				activeManualContextCapture = null;
++			}
++
+ 			const { data: cancelRecordingResult, error: cancelRecordingError } =
+ 				await recorder.cancelRecording.execute({ toastId });
+ 
+ 			// Release mutex after the actual cancel operation completes
+ 			isRecordingOperationBusy = false;
++			clearActiveLiveSessionState();
+ 
+ 			if (cancelRecordingError) {
+ 				notify.error.execute({ id: toastId, ...cancelRecordingError });
+@@ -377,6 +645,8 @@ export const commands = {
  			}
  			switch (cancelRecordingResult.status) {
  				case 'no-recording': {
@@ -3723,7 +4460,7 @@ index b616a8e..b015545 100644
  					notify.info.execute({
  						id: toastId,
  						title: 'No active recording',
-@@ -388,9 +423,10 @@ export const commands = {
+@@ -388,9 +658,10 @@ export const commands = {
  					// Session cleanup is now handled internally by the recorder service
  					// Reset start time if recording was cancelled
  					manualRecordingStartTime = null;
@@ -3735,7 +4472,7 @@ index b616a8e..b015545 100644
  						description: 'Recording cancelled successfully',
  					});
  					sound.playSoundIfEnabled.execute('manual-cancel');
-@@ -443,7 +479,7 @@ export const commands = {
+@@ -443,7 +714,7 @@ export const commands = {
  
  			if (invalidFiles.length > 0) {
  				notify.warning.execute({
@@ -3744,7 +4481,7 @@ index b616a8e..b015545 100644
  					description: `${invalidFiles.length} file(s) were not audio or video files`,
  				});
  			}
-@@ -465,7 +501,7 @@ export const commands = {
+@@ -465,7 +736,7 @@ export const commands = {
  					await processRecordingPipeline({
  						blob: audioBlob,
  						toastId,
@@ -3753,7 +4490,7 @@ index b616a8e..b015545 100644
  						completionDescription: file.name,
  					});
  				}),
-@@ -497,7 +533,7 @@ export const commands = {
+@@ -497,7 +768,7 @@ export const commands = {
  
  			if (!transformationId) {
  				return WhisperingErr({
@@ -3762,7 +4499,7 @@ index b616a8e..b015545 100644
  					description: 'Please select a transformation in settings first.',
  					action: {
  						type: 'link',
-@@ -513,7 +549,7 @@ export const commands = {
+@@ -513,7 +784,7 @@ export const commands = {
  
  			if (getTransformationError) {
  				return WhisperingErr({
@@ -3771,7 +4508,7 @@ index b616a8e..b015545 100644
  					serviceError: getTransformationError,
  				});
  			}
-@@ -521,7 +557,7 @@ export const commands = {
+@@ -521,7 +792,7 @@ export const commands = {
  			if (!transformation) {
  				settings.updateKey('transformations.selectedTransformationId', null);
  				return WhisperingErr({
@@ -3780,7 +4517,7 @@ index b616a8e..b015545 100644
  					description:
  						'The selected transformation no longer exists. Please select a different one.',
  					action: {
-@@ -538,14 +574,14 @@ export const commands = {
+@@ -538,14 +809,14 @@ export const commands = {
  
  			if (readClipboardError) {
  				return WhisperingErr({
@@ -3797,7 +4534,7 @@ index b616a8e..b015545 100644
  					description: 'Please copy some text before running a transformation.',
  				});
  			}
-@@ -554,7 +590,7 @@ export const commands = {
+@@ -554,7 +825,7 @@ export const commands = {
  			const toastId = nanoid();
  			notify.loading.execute({
  				id: toastId,
@@ -3806,7 +4543,17 @@ index b616a8e..b015545 100644
  				description: 'Transforming your clipboard text...',
  			});
  
-@@ -600,7 +636,34 @@ export const commands = {
+@@ -574,6 +845,9 @@ export const commands = {
+ 			await delivery.deliverTransformationResult.execute({
+ 				text: output,
+ 				toastId,
++				recordingId: null,
++				rawTranscript: clipboardText,
++				source: 'clipboard_transform',
+ 			});
+ 
+ 			return Ok(undefined);
+@@ -600,23 +874,177 @@ export const commands = {
   * This flexibility allows different recording methods to control ID generation at the
   * appropriate point in their respective pipelines.
   */
@@ -3815,43 +4562,198 @@ index b616a8e..b015545 100644
 +	return trackRecordingPipeline(runRecordingPipeline(params));
 +}
 +
-+async function handleTransformationFailureFallback(transcribedText: string) {
-+	if (
-+		settings.value['transformation.fallbackPasteRawOnError'] &&
-+		settings.value['transformation.writeToCursorOnSuccess'] &&
-+		!settings.value['transcription.writeToCursorOnSuccess']
-+	) {
-+		const { error: writeError } = await rpc.text.writeToCursor.execute({
++function applyDeliveryOverlayFeedback(
++	outcome: DeliveryOutcome,
++	guardFallback = false,
++) {
++	const feedback = resolveOverlayFeedback(outcome, guardFallback);
++	setOverlayState(feedback.phase, {
++		label: feedback.label,
++		autoHideMs: feedback.autoHideMs,
++	});
++	const paste = outcome.pasteOutcome;
++	if (paste?.lateReadWatching) {
++		const expectedSeq = getOverlaySequence();
++		attachLateReadOverlayHandler(paste.sessionId, () => {
++			setOverlayStateIfSequence(expectedSeq, 'done', {
++				label: '已粘贴',
++				autoHideMs: 900,
++			});
++		});
++	}
++}
++
++async function handleTransformationFailureFallback(
++	transcribedText: string,
++	recordingId: string,
++	options: {
++		deferredStage1Delivery: boolean;
++		activeApp?: string | null;
++		targetProcessName?: string | null;
++		pasteText?: string;
++	},
++): Promise<string | null> {
++	const {
++		deferredStage1Delivery,
++		activeApp = null,
++		targetProcessName = null,
++		pasteText,
++	} = options;
++	const textToPaste = pasteText ?? transcribedText;
++	const fallbackAction = resolveTransformationFailureFallbackPlan({
++		deferredStage1Delivery,
++		fallbackPasteRawOnError:
++			settings.value['transformation.fallbackPasteRawOnError'],
++		transformationWriteToCursor:
++			settings.value['transformation.writeToCursorOnSuccess'],
++		transformationCopyToClipboard:
++			settings.value['transformation.copyToClipboardOnSuccess'],
++		transcriptionCopyToClipboard:
++			settings.value['transcription.copyToClipboardOnSuccess'],
++	});
++
++	if (fallbackAction === 'paste') {
++		const { data: pasteOutcome, error: writeError } =
++			await rpc.text.writeToCursor.execute({
++				text: textToPaste,
++				options: {
++					restoreClipboard: settings.value['paste.restoreClipboard'],
++					restoreDelayMs: settings.value['paste.restoreDelayMs'],
++					verifyDelivery: settings.value['paste.verifyDelivery'],
++				},
++			});
++		if (!writeError && pasteOutcome) {
++			const resolvedProcessName =
++				pasteOutcome.targetProcessName ?? targetProcessName;
++			if (isPasteSuccessfulStatus(pasteOutcome.status)) {
++				let enterSimulated = false;
++				if (settings.value['transformation.simulateEnterAfterOutput']) {
++					const { error: enterError } =
++						await rpc.text.simulateEnterKeystroke.execute();
++					enterSimulated = !enterError;
++				}
++				emitPasteCompleted({
++					sessionId: pasteOutcome.sessionId,
++					text: textToPaste,
++					rawTranscript: transcribedText,
++					recordingId,
++					source: 'transformation_fallback',
++					status: pasteOutcome.status,
++					reason: pasteOutcome.reason,
++					lateRead: false,
++					enterSimulated,
++					targetHwnd: pasteOutcome.targetHwnd,
++					targetPid: pasteOutcome.targetPid,
++					targetProcessName: pasteOutcome.targetProcessName,
++					activeApp,
++					timestampMs: pasteOutcome.timestampMs,
++				});
++				setOverlayState('error', {
++					label: '润色失败，贴入原文',
++					autoHideMs: 2200,
++				});
++				return resolvedProcessName;
++			}
++			if (pasteOutcome.status === 'kept_on_clipboard') {
++				setOverlayState('empty', {
++					label:
++						pasteOutcome.reason === 'uipi_blocked'
++							? '管理员窗口，已复制'
++							: '润色失败，已复制',
++					autoHideMs: 3200,
++				});
++				if (pasteOutcome.lateReadWatching) {
++					const expectedSeq = getOverlaySequence();
++					registerLateReadWatch(pasteOutcome.sessionId, {
++						text: textToPaste,
++						rawTranscript: transcribedText,
++						recordingId,
++						source: 'transformation_fallback',
++						activeApp,
++					});
++					attachLateReadOverlayHandler(pasteOutcome.sessionId, () => {
++						setOverlayStateIfSequence(expectedSeq, 'done', {
++							label: '已粘贴',
++							autoHideMs: 900,
++						});
++					});
++				}
++				return resolvedProcessName;
++			}
++		}
++	} else if (fallbackAction === 'copy') {
++		const { error: copyError } = await rpc.text.copyToClipboard.execute({
 +			text: transcribedText,
 +		});
-+		if (!writeError) {
-+			if (settings.value['transformation.simulateEnterAfterOutput']) {
-+				await rpc.text.simulateEnterKeystroke.execute();
-+			}
++		if (!copyError) {
 +			setOverlayState('error', {
-+				label: '润色失败，已贴入原文',
-+				autoHideMs: 2200,
++				label: '润色失败，已复制',
++				autoHideMs: 2800,
 +			});
-+			return;
++			return targetProcessName;
 +		}
 +	}
-+	setOverlayState('error', { label: '润色失败，已保留原文', autoHideMs: 2200 });
++
++	setOverlayState('error', { label: '润色失败，保留原文', autoHideMs: 2200 });
++	return targetProcessName;
 +}
 +
 +async function runRecordingPipeline({
  	blob,
  	recordingId,
++	liveSessionId,
++	extraVocabulary,
++	frozenDictionaryStore,
  	toastId,
-@@ -624,7 +687,7 @@ async function processRecordingPipeline({
+ 	completionTitle,
+ 	completionDescription,
++	context,
+ }: {
+ 	blob: Blob;
+ 	recordingId?: string;
++	liveSessionId?: string;
++	extraVocabulary?: string[];
++	frozenDictionaryStore?: DictionaryStore | null;
+ 	toastId: string;
+ 	completionTitle: string;
+ 	completionDescription: string;
++	context?: RecordingContextSnapshot | null;
+ }) {
+ 	const now = new Date().toISOString();
+ 	const newRecordingId = recordingId ?? nanoid();
+ 
+-	const recording = {
++	const persistMeta = settings.value['context.persistMetadataInRecordings'];
++	const persistTitle =
++		persistMeta &&
++		settings.value['context.persistWindowTitle'] &&
++		!context?.isSensitiveApp;
++
++	const recording: Recording = {
+ 		id: newRecordingId,
+ 		title: '',
+ 		subtitle: '',
+@@ -624,8 +1052,17 @@ async function processRecordingPipeline({
  		createdAt: now,
  		updatedAt: now,
  		transcribedText: '',
 -		transcriptionStatus: 'UNPROCESSED',
+-	} as const;
 +		transcriptionStatus: 'TRANSCRIBING',
- 	} as const;
++		...(persistMeta && context?.activeApp
++			? { activeApp: context.activeApp }
++			: {}),
++		...(persistMeta && context && !context.isSelfWindow
++			? { appTier: context.appTier }
++			: {}),
++		...(persistTitle && context?.windowTitle
++			? { windowTitle: context.windowTitle.slice(0, 200) }
++			: {}),
++	};
  
  	const { error: createRecordingError } = await db.recordings.create.execute({
-@@ -633,10 +696,15 @@ async function processRecordingPipeline({
+ 		recording,
+@@ -633,10 +1070,15 @@ async function processRecordingPipeline({
  	});
  
  	if (createRecordingError) {
@@ -3868,7 +4770,7 @@ index b616a8e..b015545 100644
  			description: createRecordingError.message,
  			action: { type: 'more-details', error: createRecordingError },
  		});
-@@ -649,30 +717,45 @@ async function processRecordingPipeline({
+@@ -649,51 +1091,156 @@ async function processRecordingPipeline({
  		description: completionDescription,
  	});
  
@@ -3886,6 +4788,12 @@ index b616a8e..b015545 100644
 +		await transcription.transcribeRecording.execute({
 +			recording,
 +			audioBlob: blob,
++			liveSessionId,
++			extraVocabulary:
++				extraVocabulary && extraVocabulary.length > 0
++					? extraVocabulary
++					: undefined,
++			frozenDictionaryStore,
 +		});
  
  	if (transcribeError) {
@@ -3904,6 +4812,7 @@ index b616a8e..b015545 100644
  		return;
  	}
  
+-	sound.playSoundIfEnabled.execute('transcriptionComplete');
 +	if (!transcribedText || !transcribedText.trim()) {
 +		setOverlayState('empty', { label: '未检测到语音', autoHideMs: 1600 });
 +		notify.info.execute({
@@ -3913,56 +4822,261 @@ index b616a8e..b015545 100644
 +		});
 +		return;
 +	}
-+
- 	sound.playSoundIfEnabled.execute('transcriptionComplete');
  
- 	await delivery.deliverTranscriptionResult.execute({
-@@ -684,16 +767,28 @@ async function processRecordingPipeline({
- 	const transformationId =
+-	await delivery.deliverTranscriptionResult.execute({
+-		text: transcribedText,
+-		toastId: transcribeToastId,
+-	});
++	sound.playSoundIfEnabled.execute('transcriptionComplete');
+ 
+-	// Determine if we need to chain to transformation
+-	const transformationId =
++	const appTier = context?.appTier ?? 'unknown';
++	const activeApp = context?.activeApp ?? null;
++	const targetProcessName = context?.processName ?? null;
++	const inlineEditContext = context?.inlineEditContext ?? null;
++	const smartPunctEnabled = settings.value['context.smartPunctuation.enabled'];
++
++	// Canonical post-ASR Step 1 (#19): Track 4 deterministic autoApply on an in-memory copy
++	// (never mutates saved recording.transcribedText in DB).
++	const autoAppliedText = await applyAutoApplyForRecording(
++		transcribedText,
++		recording.id,
++	);
++
++	// Resolve effective transformation BEFORE stage-1 delivery so default
++	// `transcription.copyToClipboardOnSuccess = true` never clobbers the user's
++	// pre-dictation clipboard ahead of stage-2 transformation paste (#19).
++	const selectedTransformationId =
  		settings.value['transformations.selectedTransformationId'];
- 
-+	const transcriptionDoneLabel = settings.value[
-+		'transcription.writeToCursorOnSuccess'
-+	]
-+		? '已粘贴'
-+		: settings.value['transcription.copyToClipboardOnSuccess']
-+			? '已复制'
-+			: '已完成';
++	const routingMode = settings.value['context.routing.mode'];
 +
- 	// Check if transformation is valid if specified
++	let effectiveTransformationId: string | null = selectedTransformationId;
++	if (routingMode === 'auto') {
++		const { data: allTransformations } =
++			await db.transformations.getAll.fetch();
++		const availableIds = new Set(
++			(allTransformations ?? []).map((t) => t.id),
++		);
++		effectiveTransformationId = resolveAppTransformationId({
++			appTier,
++			routingMode,
++			selectedTransformationId,
++			tierOverrides: {
++				coding_terminal: settings.value['context.routing.coding_terminal'],
++				agent_chat: settings.value['context.routing.agent_chat'],
++				chat_social: settings.value['context.routing.chat_social'],
++				note_writing: settings.value['context.routing.note_writing'],
++				browser_general: settings.value['context.routing.browser_general'],
++			},
++			availableTransformationIds: availableIds,
++		});
++	}
+ 
+-	// Check if transformation is valid if specified
 -	if (!transformationId) return;
-+	if (!transformationId) {
-+		setOverlayState('done', { label: transcriptionDoneLabel, autoHideMs: 900 });
+-	const { data: transformation, error: getTransformationError } =
+-		await db.transformations.getById(() => transformationId).fetch();
++	const rawPasteText = smartPunctEnabled
++		? adjustSmartPunctuation(autoAppliedText, inlineEditContext)
++		: autoAppliedText;
++
++	// No transformation active -> single terminal delivery of auto-applied raw transcript
++	if (!effectiveTransformationId) {
++		const { data: transcriptionOutcome } =
++			await delivery.deliverTranscriptionResult.execute({
++				text: autoAppliedText,
++				pasteText: rawPasteText,
++				toastId: transcribeToastId,
++				recordingId: recording.id,
++				rawTranscript: transcribedText,
++				source: 'transcription',
++				activeApp,
++			});
++		lastDictation.record({
++			rawText: transcribedText,
++			deliveredText: autoAppliedText,
++			targetProcessName:
++				transcriptionOutcome?.pasteOutcome?.targetProcessName ??
++				targetProcessName,
++			recordingId: recording.id,
++		});
++		if (transcriptionOutcome) {
++			applyDeliveryOverlayFeedback(transcriptionOutcome);
++		}
 +		return;
 +	}
- 	const { data: transformation, error: getTransformationError } =
- 		await db.transformations.getById(() => transformationId).fetch();
  
- 	const transformationNoLongerExists = !transformation;
+-	const transformationNoLongerExists = !transformation;
++	const { data: transformation, error: getTransformationError } =
++		await db.transformations
++			.getById(() => effectiveTransformationId)
++			.fetch();
  
  	if (getTransformationError) {
-+		setOverlayState('error', { label: '读取润色失败', autoHideMs: 2200 });
++		const { data: stage1Outcome } =
++			await delivery.deliverTranscriptionResult.execute({
++				text: autoAppliedText,
++				pasteText: rawPasteText,
++				toastId: transcribeToastId,
++				recordingId: recording.id,
++				rawTranscript: transcribedText,
++				source: 'transcription',
++				activeApp,
++			});
++		lastDictation.record({
++			rawText: transcribedText,
++			deliveredText: autoAppliedText,
++			targetProcessName:
++				stage1Outcome?.pasteOutcome?.targetProcessName ?? targetProcessName,
++			recordingId: recording.id,
++		});
++		if (stage1Outcome) {
++			applyDeliveryOverlayFeedback(stage1Outcome);
++		}
++		if (stage1Outcome?.pasteOutcome?.status !== 'kept_on_clipboard') {
++			setOverlayState('error', { label: '读取润色失败', autoHideMs: 2200 });
++		}
  		notify.error.execute({
 -			title: '❌ Failed to get transformation',
 +			title: 'Failed to get transformation',
  			description: getTransformationError.message,
  			action: {
  				type: 'more-details',
-@@ -705,8 +800,9 @@ async function processRecordingPipeline({
+@@ -703,10 +1250,32 @@ async function processRecordingPipeline({
+ 		return;
+ 	}
  
- 	if (transformationNoLongerExists) {
- 		settings.updateKey('transformations.selectedTransformationId', null);
-+		setOverlayState('done', { label: transcriptionDoneLabel, autoHideMs: 900 });
+-	if (transformationNoLongerExists) {
+-		settings.updateKey('transformations.selectedTransformationId', null);
++	if (!transformation) {
++		if (effectiveTransformationId === selectedTransformationId) {
++			settings.updateKey('transformations.selectedTransformationId', null);
++		}
++		const { data: stage1Outcome } =
++			await delivery.deliverTranscriptionResult.execute({
++				text: autoAppliedText,
++				pasteText: rawPasteText,
++				toastId: transcribeToastId,
++				recordingId: recording.id,
++				rawTranscript: transcribedText,
++				source: 'transcription',
++				activeApp,
++			});
++		lastDictation.record({
++			rawText: transcribedText,
++			deliveredText: autoAppliedText,
++			targetProcessName:
++				stage1Outcome?.pasteOutcome?.targetProcessName ?? targetProcessName,
++			recordingId: recording.id,
++		});
++		if (stage1Outcome) {
++			applyDeliveryOverlayFeedback(stage1Outcome);
++		}
  		notify.warning.execute({
 -			title: '⚠️ No matching transformation found',
 +			title: 'No matching transformation found',
  			description:
  				'No matching transformation found. Please select a different transformation.',
  			action: {
-@@ -718,10 +814,11 @@ async function processRecordingPipeline({
+@@ -718,10 +1287,105 @@ async function processRecordingPipeline({
  		return;
  	}
  
++	// Single terminal delivery rule (#19 T1.3/T2.4): only run stage-1 transcription delivery
++	// if the user explicitly writes raw transcription to cursor while NOT writing transformation.
++	const deferToTransformationDelivery = shouldDeferTranscriptionDelivery({
++		hasActiveTransformation: true,
++		transcriptionWriteToCursor:
++			settings.value['transcription.writeToCursorOnSuccess'],
++		transformationWriteToCursor:
++			settings.value['transformation.writeToCursorOnSuccess'],
++	});
++	if (!deferToTransformationDelivery) {
++		await delivery.deliverTranscriptionResult.execute({
++			text: autoAppliedText,
++			pasteText: rawPasteText,
++			toastId: transcribeToastId,
++			recordingId: recording.id,
++			rawTranscript: transcribedText,
++			source: 'transcription',
++			activeApp,
++		});
++	}
++
++	// Canonical post-ASR Step 2 (#19): Track 2 normalizeSpokenVersions -> analyzePolishLevel
++	const preFixed = normalizeSpokenVersions(autoAppliedText);
++	const adaptiveEnabled = settings.value['polish.adaptiveEnabled'];
++	const punctuationStyle = resolvePunctuationStyle(
++		settings.value['polish.punctuationStyle'],
++		appTier,
++	);
++	const halfWidthCasual = settings.value['polish.casualHalfWidthPunctuation'];
++
++	const { data: dictStore } = await services.dictionary.load();
++	const blocklist = dictStore?.blocklist ?? [];
++	const inlineText = inlineEditContext
++		? [
++				inlineEditContext.before,
++				inlineEditContext.selected,
++				inlineEditContext.after,
++			]
++				.filter(Boolean)
++				.join(' ')
++		: null;
++	const homophoneHints = extractContextHomophoneHints(
++		preFixed,
++		{
++			windowTitle: context?.windowTitle,
++			inlineText,
++			screenText: context?.screenText,
++		},
++		{ maxHints: 6, budgetMs: 12, blocklist },
++	);
++
++	const hasDictOrCtxCandidate =
++		homophoneHints.length > 0 ||
++		(dictStore ? hasDictionaryRecallCandidate(preFixed, dictStore) : false);
++
++	const analysis = analyzePolishLevel({
++		text: preFixed,
++		inlineEditContext,
++		skipLlmEnabled:
++			adaptiveEnabled && settings.value['polish.skipLlmForShortClean'],
++		hasDictionaryOrContextCandidate: hasDictOrCtxCandidate,
++	});
++
++	// Fast path: skip LLM for clean short utterances (single terminal delivery via deliverTransformationResult!)
++	if (analysis.level === 'skip_llm') {
++		const savedText = applyPunctuationStyle(preFixed, punctuationStyle, {
++			halfWidthCasual,
++		});
++		const pasteText = smartPunctEnabled
++			? adjustSmartPunctuation(savedText, inlineEditContext)
++			: savedText;
++		const { data: skipOutcome } =
++			await delivery.deliverTransformationResult.execute({
++				text: savedText,
++				pasteText,
++				toastId: transcribeToastId,
++				recordingId: recording.id,
++				rawTranscript: transcribedText,
++				source: 'transformation',
++				activeApp,
++			});
++		lastDictation.record({
++			rawText: transcribedText,
++			deliveredText: savedText,
++			targetProcessName:
++				skipOutcome?.pasteOutcome?.targetProcessName ?? targetProcessName,
++			recordingId: recording.id,
++		});
++		if (skipOutcome) {
++			applyDeliveryOverlayFeedback(skipOutcome);
++		}
++		return;
++	}
++
 +	setOverlayState('transforming');
  	const transformToastId = nanoid();
  	notify.loading.execute({
@@ -3972,20 +5086,62 @@ index b616a8e..b015545 100644
  		description:
  			'Applying your selected transformation to the transcribed text...',
  	});
-@@ -729,16 +826,19 @@ async function processRecordingPipeline({
+@@ -729,26 +1393,109 @@ async function processRecordingPipeline({
  		await transformer.transformRecording.execute({
  			recordingId: recording.id,
  			transformation,
-+			input: transcribedText,
++			input: preFixed,
++			polish: {
++				context,
++				analysis,
++				punctuationStyle,
++				homophoneHints,
++				adaptiveEnabled,
++				halfWidthCasual,
++			},
  		});
  	if (transformError) {
-+		await handleTransformationFailureFallback(transcribedText);
++		const fallbackProcessName = await handleTransformationFailureFallback(
++			preFixed,
++			recording.id,
++			{
++				deferredStage1Delivery: deferToTransformationDelivery,
++				activeApp,
++				targetProcessName,
++				pasteText: smartPunctEnabled
++					? adjustSmartPunctuation(preFixed, inlineEditContext)
++					: preFixed,
++			},
++		);
++		lastDictation.record({
++			rawText: transcribedText,
++			deliveredText: preFixed,
++			targetProcessName: fallbackProcessName,
++			recordingId: recording.id,
++		});
  		notify.error.execute({ id: transformToastId, ...transformError });
  		return;
  	}
  
  	if (transformationRun.status === 'failed') {
-+		await handleTransformationFailureFallback(transcribedText);
++		const fallbackProcessName = await handleTransformationFailureFallback(
++			preFixed,
++			recording.id,
++			{
++				deferredStage1Delivery: deferToTransformationDelivery,
++				activeApp,
++				targetProcessName,
++				pasteText: smartPunctEnabled
++					? adjustSmartPunctuation(preFixed, inlineEditContext)
++					: preFixed,
++			},
++		);
++		lastDictation.record({
++			rawText: transcribedText,
++			deliveredText: preFixed,
++			targetProcessName: fallbackProcessName,
++			recordingId: recording.id,
++		});
  		notify.error.execute({
  			id: transformToastId,
 -			title: '⚠️ Transformation error',
@@ -3993,19 +5149,56 @@ index b616a8e..b015545 100644
  			description: transformationRun.error,
  			action: { type: 'more-details', error: transformationRun.error },
  		});
-@@ -751,4 +851,13 @@ async function processRecordingPipeline({
- 		text: transformationRun.output,
- 		toastId: transformToastId,
+ 		return;
+ 	}
+ 
++	const guardFallbackReason =
++		transformationRun.guardDecision?.action === 'fallback_raw'
++			? transformationRun.guardDecision.reason
++			: null;
++
++	if (guardFallbackReason) {
++		notify.warning.execute({
++			title: 'AI output protected — kept raw transcript',
++			description:
++				'The model output looked empty, collapsed, or off-topic, so the original transcript was preserved.',
++		});
++	}
++
+ 	sound.playSoundIfEnabled.execute('transformationComplete');
+ 
+-	await delivery.deliverTransformationResult.execute({
+-		text: transformationRun.output,
+-		toastId: transformToastId,
++	const pasteText = smartPunctEnabled
++		? adjustSmartPunctuation(transformationRun.output, inlineEditContext)
++		: transformationRun.output;
++
++	const { data: transformOutcome } =
++		await delivery.deliverTransformationResult.execute({
++			text: transformationRun.output,
++			pasteText,
++			toastId: transformToastId,
++			recordingId: recording.id,
++			rawTranscript: transcribedText,
++			source: guardFallbackReason ? 'transformation_fallback' : 'transformation',
++			activeApp,
++			guardReason: guardFallbackReason,
++		});
++	lastDictation.record({
++		rawText: transcribedText,
++		deliveredText: transformationRun.output,
++		targetProcessName:
++			transformOutcome?.pasteOutcome?.targetProcessName ?? targetProcessName,
++		recordingId: recording.id,
  	});
 +
-+	const transformDoneLabel = settings.value[
-+		'transformation.writeToCursorOnSuccess'
-+	]
-+		? '已粘贴'
-+		: settings.value['transformation.copyToClipboardOnSuccess']
-+			? '已复制'
-+			: '已完成';
-+	setOverlayState('done', { label: transformDoneLabel, autoHideMs: 900 });
++	if (transformOutcome) {
++		applyDeliveryOverlayFeedback(
++			transformOutcome,
++			Boolean(guardFallbackReason),
++		);
++	}
  }
 diff --git a/apps/whispering/src/lib/query/isomorphic/db.ts b/apps/whispering/src/lib/query/isomorphic/db.ts
 index 45df68a..2f07a41 100644
@@ -4122,81 +5315,674 @@ index 45df68a..2f07a41 100644
 +	return Ok(deletedCount);
 +}
 diff --git a/apps/whispering/src/lib/query/isomorphic/delivery.ts b/apps/whispering/src/lib/query/isomorphic/delivery.ts
-index d2d6f7a..7f4a56b 100644
+index d2d6f7a..522144f 100644
 --- a/apps/whispering/src/lib/query/isomorphic/delivery.ts
 +++ b/apps/whispering/src/lib/query/isomorphic/delivery.ts
-@@ -50,7 +50,7 @@ export const delivery = {
- 			const offerManualCopy = () =>
- 				rpc.notify.success.execute({
- 					id: toastId,
+@@ -1,385 +1,313 @@
+-import { Ok } from 'wellcrafted/result';
++import { nanoid } from 'nanoid/non-secure';
++import { Ok, type Result } from 'wellcrafted/result';
+ import { WHISPERING_RECORDINGS_PATHNAME } from '$lib/constants/app';
+ import { defineMutation } from '$lib/query/client';
+ import type { WhisperingError } from '$lib/result';
++import type { GuardFailureReason } from '$lib/services/isomorphic/completion/output-guard';
+ import type { TextServiceError } from '$lib/services/isomorphic/text';
++import {
++	type DeliveryOutcome,
++	type DeliveryPlan,
++	emitPasteCompleted,
++	isPasteSuccessfulStatus,
++	type OverlayFeedback,
++	type PasteOutcome,
++	type PasteSource,
++	registerLateReadWatch,
++	resolveDeliveryPlan,
++	resolveOverlayFeedback,
++	shouldDeferTranscriptionDelivery,
++} from '$lib/services/isomorphic/text/paste-events';
+ import { settings } from '$lib/stores/settings.svelte';
+ import { rpc } from '..';
+ 
+-export const delivery = {
+-	/**
+-	 * Delivers transcript to the user according to their text output preferences.
+-	 *
+-	 * This mutation handles the complete delivery workflow for transcription results:
+-	 * 1. Shows a success toast with the transcript
+-	 * 2. Optionally copies text to clipboard based on user settings
+-	 * 3. Optionally writes text to cursor based on user settings
+-	 * 4. Provides fallback UI actions when automatic operations fail
+-	 *
+-	 * The user's preferences are read from:
+-	 * - `transcription.copyToClipboardOnSuccess` - Whether to auto-copy
+-	 * - `transcription.writeToCursorOnSuccess` - Whether to auto-write to cursor
+-	 *
+-	 * @param text - The transcript to deliver
+-	 * @param toastId - Unique ID for toast notifications to prevent duplicates
+-	 * @returns Result with no meaningful data (fire-and-forget operation)
+-	 *
+-	 * @example
+-	 * ```typescript
+-	 * // After transcription completes
+-	 * await rpc.delivery.deliverTranscriptionResult.execute({
+-	 *   text: transcript,
+-	 *   toastId: nanoid()
+-	 * });
+-	 * ```
+-	 */
+-	deliverTranscriptionResult: defineMutation({
+-		mutationKey: ['delivery', 'deliverTranscriptionResult'],
+-		mutationFn: async ({
+-			text,
+-			toastId,
+-		}: {
+-			text: string;
+-			toastId: string;
+-		}) => {
+-			// Track what operations succeeded
+-			let copied = false;
+-			let written = false;
++export {
++	type DeliveryPlan,
++	type OverlayFeedback,
++	resolveDeliveryPlan,
++	resolveOverlayFeedback,
++	shouldDeferTranscriptionDelivery,
++};
+ 
+-			// Shows transcription result and offers manual copy action
+-			const offerManualCopy = () =>
+-				rpc.notify.success.execute({
+-					id: toastId,
 -					title: '📝 Recording transcribed!',
-+					title: 'Recording transcribed!',
- 					description: text,
- 					action: {
- 						type: 'button',
-@@ -112,7 +112,7 @@ export const delivery = {
- 					rpc.notify.success.execute({
- 						id: toastId,
- 						title:
+-					description: text,
+-					action: {
+-						type: 'button',
+-						label: 'Copy to clipboard',
+-						onClick: async () => {
+-							const { error } = await rpc.text.copyToClipboard.execute({
+-								text,
+-							});
+-							if (error) {
+-								// Report that manual copy attempt failed
+-								rpc.notify.error.execute({
+-									title: 'Error copying transcript to clipboard',
+-									description: error.message,
+-									action: { type: 'more-details', error },
+-								});
+-								return;
+-							}
+-							// Confirm manual copy succeeded
+-							rpc.notify.success.execute({
+-								id: toastId,
+-								title: 'Copied transcript to clipboard!',
+-								description: text,
+-							});
+-						},
+-					},
+-				});
++export type DeliverInput = {
++	/** Clean text saved to history and used for clipboard-only copies. */
++	text: string;
++	/** Optional paste-adjusted text (e.g. Track 2 SmartPunctuation) used ONLY for `writeToCursor`. */
++	pasteText?: string;
++	toastId: string;
++	recordingId?: string | null;
++	rawTranscript?: string;
++	source?: PasteSource;
++	activeApp?: string | null;
++	guardReason?: GuardFailureReason | null;
++};
+ 
+-			// Warns that automatic copy failed
+-			const warnAutoCopyFailed = (error: TextServiceError) => {
+-				rpc.notify.warning.execute({
+-					title: "Couldn't copy to clipboard",
+-					description: error.message,
+-					action: { type: 'more-details', error },
+-				});
+-			};
++async function executeDelivery(
++	kind: 'transcription' | 'transformation',
++	input: DeliverInput,
++): Promise<Result<DeliveryOutcome, never>> {
++	const {
++		text,
++		pasteText,
++		toastId,
++		recordingId = null,
++		rawTranscript,
++		activeApp = null,
++	} = input;
++	const source: PasteSource =
++		input.source ??
++		(kind === 'transcription' ? 'transcription' : 'transformation');
++	const textToPaste = pasteText ?? text;
+ 
+-			// Warns that write to cursor failed
+-			const warnWriteToCursorFailed = (
+-				error: TextServiceError | WhisperingError,
+-			) => {
+-				if (error.name === 'TextServiceError') {
+-					rpc.notify.warning.execute({
+-						title: 'Unable to write to cursor automatically',
+-						description: error.message,
+-						action: { type: 'more-details', error },
+-					});
+-					return;
+-				}
+-				if (error.name === 'WhisperingError') {
+-					rpc.notify[error.severity].execute(error);
+-					return;
+-				}
+-			};
++	const copyEnabled =
++		kind === 'transcription'
++			? settings.value['transcription.copyToClipboardOnSuccess']
++			: settings.value['transformation.copyToClipboardOnSuccess'];
++	const writeEnabled =
++		kind === 'transcription'
++			? settings.value['transcription.writeToCursorOnSuccess']
++			: settings.value['transformation.writeToCursorOnSuccess'];
++	const enterEnabled =
++		kind === 'transcription'
++			? settings.value['transcription.simulateEnterAfterOutput']
++			: settings.value['transformation.simulateEnterAfterOutput'];
+ 
+-			// Show appropriate success notification based on what succeeded
+-			const showSuccessNotification = () => {
+-				if (copied && written) {
+-					// Both operations succeeded
+-					rpc.notify.success.execute({
+-						id: toastId,
+-						title:
 -							'📝 Recording transcribed, copied to clipboard, and written to cursor!',
-+							'Recording transcribed, copied to clipboard, and written to cursor!',
- 						description: text,
- 						action: {
- 							type: 'link',
-@@ -124,7 +124,7 @@ export const delivery = {
- 					// Only copy succeeded
- 					rpc.notify.success.execute({
- 						id: toastId,
+-						description: text,
+-						action: {
+-							type: 'link',
+-							label: 'Go to recordings',
+-							href: WHISPERING_RECORDINGS_PATHNAME,
+-						},
+-					});
+-				} else if (copied) {
+-					// Only copy succeeded
+-					rpc.notify.success.execute({
+-						id: toastId,
 -						title: '📝 Recording transcribed and copied to clipboard!',
-+						title: 'Recording transcribed and copied to clipboard!',
- 						description: text,
- 						action: {
- 							type: 'link',
-@@ -136,7 +136,7 @@ export const delivery = {
- 					// Only write succeeded
- 					rpc.notify.success.execute({
- 						id: toastId,
+-						description: text,
+-						action: {
+-							type: 'link',
+-							label: 'Go to recordings',
+-							href: WHISPERING_RECORDINGS_PATHNAME,
+-						},
+-					});
+-				} else if (written) {
+-					// Only write succeeded
+-					rpc.notify.success.execute({
+-						id: toastId,
 -						title: '📝 Recording transcribed and written to cursor!',
-+						title: 'Recording transcribed and written to cursor!',
- 						description: text,
- 						action: {
- 							type: 'link',
-@@ -238,7 +238,7 @@ export const delivery = {
- 			const offerManualCopy = () =>
- 				rpc.notify.success.execute({
- 					id: toastId,
+-						description: text,
+-						action: {
+-							type: 'link',
+-							label: 'Go to recordings',
+-							href: WHISPERING_RECORDINGS_PATHNAME,
+-						},
+-					});
+-				} else {
+-					// Neither succeeded, offer manual copy
+-					offerManualCopy();
+-				}
+-			};
++	const plan = resolveDeliveryPlan({
++		copyToClipboardOnSuccess: copyEnabled,
++		writeToCursorOnSuccess: writeEnabled,
++		restoreClipboard: settings.value['paste.restoreClipboard'],
++	});
+ 
+-			// Main delivery flow - operations are independent
++	let copied = false;
++	let written = false;
++	let enterSimulated = false;
++	let pasteOutcome: PasteOutcome | null = null;
+ 
+-			// Check if user wants to copy to clipboard
+-			if (settings.value['transcription.copyToClipboardOnSuccess']) {
+-				const { error: copyError } = await rpc.text.copyToClipboard.execute({
+-					text,
+-				});
+-				if (!copyError) {
+-					copied = true;
+-				} else {
+-					warnAutoCopyFailed(copyError);
+-				}
+-			}
++	const isTranscription = kind === 'transcription';
+ 
+-			// Check if user wants to write to cursor (independent of copy)
+-			if (settings.value['transcription.writeToCursorOnSuccess']) {
+-				const { error: writeError } = await rpc.text.writeToCursor.execute({
+-					text,
+-				});
+-				if (!writeError) {
+-					written = true;
+-					// Optionally simulate Enter keystroke after successful write
+-					if (settings.value['transcription.simulateEnterAfterOutput']) {
+-						const { error: enterError } =
+-							await rpc.text.simulateEnterKeystroke.execute();
+-						if (enterError) {
+-							rpc.notify.warning.execute({
+-								title: 'Unable to simulate Enter keystroke',
+-								description: enterError.message,
+-								action: { type: 'more-details', error: enterError },
+-							});
+-						}
++	const offerManualCopy = () =>
++		rpc.notify.success.execute({
++			id: toastId,
++			title: isTranscription
++				? 'Recording transcribed!'
++				: 'Transformation complete!',
++			description: text,
++			action: {
++				type: 'button',
++				label: 'Copy to clipboard',
++				onClick: async () => {
++					const { error } = await rpc.text.copyToClipboard.execute({ text });
++					if (error) {
++						rpc.notify.error.execute({
++							title: isTranscription
++								? 'Error copying transcript to clipboard'
++								: 'Error copying transformed text to clipboard',
++							description: error.message,
++							action: { type: 'more-details', error },
++						});
++						return;
+ 					}
+-				} else {
+-					warnWriteToCursorFailed(writeError);
+-				}
+-			}
++					rpc.notify.success.execute({
++						id: toastId,
++						title: isTranscription
++							? 'Copied transcript to clipboard!'
++							: 'Copied transformed text to clipboard!',
++						description: text,
++					});
++				},
++			},
++		});
+ 
+-			// Show appropriate notification
+-			showSuccessNotification();
++	const warnAutoCopyFailed = (error: TextServiceError) => {
++		rpc.notify.warning.execute({
++			title: "Couldn't copy to clipboard",
++			description: error.message,
++			action: { type: 'more-details', error },
++		});
++	};
+ 
+-			return Ok(undefined);
+-		},
+-	}),
++	const warnWriteToCursorFailed = (
++		error: TextServiceError | WhisperingError,
++	) => {
++		if (error.name === 'TextServiceError') {
++			const target = isTranscription ? rpc.notify.warning : rpc.notify.error;
++			target.execute({
++				title: isTranscription
++					? 'Unable to write to cursor automatically'
++					: 'Error writing transformed text to cursor',
++				description: error.message,
++				action: { type: 'more-details', error },
++			});
++			return;
++		}
++		if (error.name === 'WhisperingError') {
++			rpc.notify[error.severity].execute(error);
++		}
++	};
+ 
+-	/**
+-	 * Delivers transformed text to the user according to their text output preferences.
+-	 *
+-	 * This mutation handles the complete delivery workflow for transformation results:
+-	 * 1. Shows a success toast with the transformed text
+-	 * 2. Optionally copies text to clipboard based on user settings
+-	 * 3. Optionally writes text to cursor based on user settings
+-	 * 4. Provides fallback UI actions when automatic operations fail
+-	 *
+-	 * The user's preferences are read from:
+-	 * - `transformation.copyToClipboardOnSuccess` - Whether to auto-copy
+-	 * - `transformation.writeToCursorOnSuccess` - Whether to auto-write to cursor
+-	 *
+-	 * @param text - The transformed text to deliver
+-	 * @param toastId - Unique ID for toast notifications to prevent duplicates
+-	 * @returns Result with no meaningful data (fire-and-forget operation)
+-	 *
+-	 * @example
+-	 * ```typescript
+-	 * // After transformation completes
+-	 * await rpc.delivery.deliverTransformationResult.execute({
+-	 *   text: transformedText,
+-	 *   toastId: nanoid()
+-	 * });
+-	 * ```
+-	 */
+-	deliverTransformationResult: defineMutation({
+-		mutationKey: ['delivery', 'deliverTransformationResult'],
+-		mutationFn: async ({
++	// Step 1: Clipboard-only path (never runs before writeToCursor!)
++	if (plan.shouldCopyBeforePaste) {
++		const { error: copyError } = await rpc.text.copyToClipboard.execute({
+ 			text,
+-			toastId,
+-		}: {
+-			text: string;
+-			toastId: string;
+-		}) => {
+-			// Track what operations succeeded
+-			let copied = false;
+-			let written = false;
++		});
++		if (!copyError) {
++			copied = true;
++		} else {
++			warnAutoCopyFailed(copyError);
++		}
++	}
+ 
+-			// Shows transformation result and offers manual copy action
+-			const offerManualCopy = () =>
+-				rpc.notify.success.execute({
+-					id: toastId,
 -					title: '🔄 Transformation complete!',
-+					title: 'Transformation complete!',
- 					description: text,
- 					action: {
- 						type: 'button',
-@@ -300,7 +300,7 @@ export const delivery = {
- 					rpc.notify.success.execute({
- 						id: toastId,
- 						title:
+-					description: text,
+-					action: {
+-						type: 'button',
+-						label: 'Copy to clipboard',
+-						onClick: async () => {
+-							const { error } = await rpc.text.copyToClipboard.execute({
+-								text,
+-							});
+-							if (error) {
+-								// Report that manual copy attempt failed
+-								rpc.notify.error.execute({
+-									title: 'Error copying transformed text to clipboard',
+-									description: error.message,
+-									action: { type: 'more-details', error },
+-								});
+-								return;
+-							}
+-							// Confirm manual copy succeeded
+-							rpc.notify.success.execute({
+-								id: toastId,
+-								title: 'Copied transformed text to clipboard!',
+-								description: text,
+-							});
+-						},
+-					},
+-				});
++	// Step 2: Verified cursor paste path
++	if (plan.shouldWriteToCursor) {
++		const { data: outcome, error: writeError } =
++			await rpc.text.writeToCursor.execute({
++				text: textToPaste,
++				options: {
++					restoreClipboard: plan.restoreClipboard,
++					restoreDelayMs: settings.value['paste.restoreDelayMs'],
++					verifyDelivery: settings.value['paste.verifyDelivery'],
++				},
++			});
+ 
+-			// Warns that automatic copy failed
+-			const warnAutoCopyFailed = (error: TextServiceError) => {
+-				rpc.notify.warning.execute({
+-					title: "Couldn't copy to clipboard",
+-					description: error.message,
+-					action: { type: 'more-details', error },
+-				});
+-			};
++		if (!writeError && outcome) {
++			pasteOutcome = outcome;
+ 
+-			// Warns that write to cursor failed
+-			const warnWriteToCursorFailed = (
+-				error: TextServiceError | WhisperingError,
+-			) => {
+-				if (error.name === 'TextServiceError') {
+-					rpc.notify.error.execute({
+-						title: 'Error writing transformed text to cursor',
+-						description: error.message,
+-						action: { type: 'more-details', error },
+-					});
+-					return;
+-				}
+-				if (error.name === 'WhisperingError') {
+-					rpc.notify[error.severity].execute(error);
+-					return;
++			if (isPasteSuccessfulStatus(outcome.status)) {
++				written = true;
++				if (!plan.restoreClipboard) {
++					copied = true;
+ 				}
+-			};
+-
+-			// Show appropriate success notification based on what succeeded
+-			const showSuccessNotification = () => {
+-				if (copied && written) {
+-					// Both operations succeeded
+-					rpc.notify.success.execute({
+-						id: toastId,
+-						title:
 -							'🔄 Transformation complete, copied to clipboard, and written to cursor!',
-+							'Transformation complete, copied to clipboard, and written to cursor!',
- 						description: text,
- 						action: {
- 							type: 'link',
-@@ -312,7 +312,7 @@ export const delivery = {
- 					// Only copy succeeded
- 					rpc.notify.success.execute({
- 						id: toastId,
+-						description: text,
+-						action: {
+-							type: 'link',
+-							label: 'Go to recordings',
+-							href: WHISPERING_RECORDINGS_PATHNAME,
+-						},
+-					});
+-				} else if (copied) {
+-					// Only copy succeeded
+-					rpc.notify.success.execute({
+-						id: toastId,
 -						title: '🔄 Transformation complete and copied to clipboard!',
-+						title: 'Transformation complete and copied to clipboard!',
- 						description: text,
- 						action: {
- 							type: 'link',
-@@ -324,7 +324,7 @@ export const delivery = {
- 					// Only write succeeded
- 					rpc.notify.success.execute({
- 						id: toastId,
+-						description: text,
+-						action: {
+-							type: 'link',
+-							label: 'Go to recordings',
+-							href: WHISPERING_RECORDINGS_PATHNAME,
+-						},
+-					});
+-				} else if (written) {
+-					// Only write succeeded
+-					rpc.notify.success.execute({
+-						id: toastId,
 -						title: '🔄 Transformation complete and written to cursor!',
-+						title: 'Transformation complete and written to cursor!',
- 						description: text,
- 						action: {
- 							type: 'link',
+-						description: text,
+-						action: {
+-							type: 'link',
+-							label: 'Go to recordings',
+-							href: WHISPERING_RECORDINGS_PATHNAME,
+-						},
+-					});
+-				} else {
+-					// Neither succeeded, offer manual copy
+-					offerManualCopy();
++				if (enterEnabled) {
++					const { error: enterError } =
++						await rpc.text.simulateEnterKeystroke.execute();
++					if (!enterError) {
++						enterSimulated = true;
++					} else {
++						rpc.notify.warning.execute({
++							title: 'Unable to simulate Enter keystroke',
++							description: enterError.message,
++							action: { type: 'more-details', error: enterError },
++						});
++					}
+ 				}
+-			};
+-
+-			// Main delivery flow - operations are independent
+ 
+-			// Check if user wants to copy to clipboard
+-			if (settings.value['transformation.copyToClipboardOnSuccess']) {
+-				const { error: copyError } = await rpc.text.copyToClipboard.execute({
+-					text,
++				emitPasteCompleted({
++					sessionId: outcome.sessionId,
++					text: textToPaste,
++					rawTranscript,
++					recordingId,
++					source,
++					status: outcome.status,
++					reason: outcome.reason,
++					lateRead: false,
++					enterSimulated,
++					targetHwnd: outcome.targetHwnd,
++					targetPid: outcome.targetPid,
++					targetProcessName: outcome.targetProcessName,
++					activeApp,
++					timestampMs: outcome.timestampMs,
+ 				});
+-				if (!copyError) {
+-					copied = true;
+-				} else {
+-					warnAutoCopyFailed(copyError);
+-				}
+-			}
++			} else if (outcome.status === 'kept_on_clipboard') {
++				copied = outcome.reason !== 'clipboard_preempted';
++				if (outcome.reason !== 'clipboard_preempted') {
++					const fallbackToastId = nanoid();
++					const title =
++						outcome.reason === 'uipi_blocked'
++							? 'Target window is elevated — copied to clipboard'
++							: 'Paste was not received — copied to clipboard';
++					const description =
++						outcome.reason === 'uipi_blocked'
++							? 'Administrator windows block automatic paste. Press Ctrl+V manually.'
++							: 'Press Ctrl+V to paste manually.';
++					rpc.notify.warning.execute({
++						id: fallbackToastId,
++						title,
++						description,
++					});
+ 
+-			// Check if user wants to write to cursor (independent of copy)
+-			if (settings.value['transformation.writeToCursorOnSuccess']) {
+-				const { error: writeError } = await rpc.text.writeToCursor.execute({
+-					text,
+-				});
+-				if (!writeError) {
+-					written = true;
+-					// Optionally simulate Enter keystroke after successful write
+-					if (settings.value['transformation.simulateEnterAfterOutput']) {
+-						const { error: enterError } =
+-							await rpc.text.simulateEnterKeystroke.execute();
+-						if (enterError) {
+-							rpc.notify.warning.execute({
+-								title: 'Unable to simulate Enter keystroke',
+-								description: enterError.message,
+-								action: { type: 'more-details', error: enterError },
+-							});
+-						}
++					if (outcome.lateReadWatching) {
++						registerLateReadWatch(outcome.sessionId, {
++							text: textToPaste,
++							rawTranscript,
++							recordingId,
++							source,
++							activeApp,
++							onLateRead: () => {
++								rpc.notify.dismiss(fallbackToastId);
++							},
++						});
+ 					}
+-				} else {
+-					warnWriteToCursorFailed(writeError);
+ 				}
++			} else {
++				// not_posted: dictated text materialized on clipboard; suppress Enter
++				copied = true;
++				rpc.notify.warning.execute({
++					title: 'Unable to send Ctrl+V — copied to clipboard',
++					description: 'Press Ctrl+V to paste manually.',
++				});
+ 			}
++		} else if (writeError) {
++			warnWriteToCursorFailed(writeError);
++		}
++	}
++
++	// Step 3: Success/fallback summary notification
++	const prefix = isTranscription
++		? 'Recording transcribed'
++		: 'Transformation complete';
++	if (copied && written) {
++		rpc.notify.success.execute({
++			id: toastId,
++			title: `${prefix}, copied to clipboard, and written to cursor!`,
++			description: text,
++			action: {
++				type: 'link',
++				label: 'Go to recordings',
++				href: WHISPERING_RECORDINGS_PATHNAME,
++			},
++		});
++	} else if (copied) {
++		rpc.notify.success.execute({
++			id: toastId,
++			title: `${prefix} and copied to clipboard!`,
++			description: text,
++			action: {
++				type: 'link',
++				label: 'Go to recordings',
++				href: WHISPERING_RECORDINGS_PATHNAME,
++			},
++		});
++	} else if (written) {
++		rpc.notify.success.execute({
++			id: toastId,
++			title: `${prefix} and written to cursor!`,
++			description: text,
++			action: {
++				type: 'link',
++				label: 'Go to recordings',
++				href: WHISPERING_RECORDINGS_PATHNAME,
++			},
++		});
++	} else {
++		offerManualCopy();
++	}
+ 
+-			// Show appropriate notification
+-			showSuccessNotification();
++	return Ok({
++		copied,
++		pasteOutcome,
++		enterSimulated,
++	});
++}
+ 
+-			return Ok(undefined);
+-		},
++export const delivery = {
++	deliverTranscriptionResult: defineMutation({
++		mutationKey: ['delivery', 'deliverTranscriptionResult'],
++		mutationFn: (input: DeliverInput) => executeDelivery('transcription', input),
++	}),
++
++	deliverTransformationResult: defineMutation({
++		mutationKey: ['delivery', 'deliverTransformationResult'],
++		mutationFn: (input: DeliverInput) =>
++			executeDelivery('transformation', input),
+ 	}),
+ };
 diff --git a/apps/whispering/src/lib/query/isomorphic/download.ts b/apps/whispering/src/lib/query/isomorphic/download.ts
 index e70b77c..da0aff5 100644
 --- a/apps/whispering/src/lib/query/isomorphic/download.ts
@@ -4288,10 +6074,18 @@ index 979f1af..709fe53 100644
 +		id === '' ? undefined : services.toast.dismiss(id),
  };
 diff --git a/apps/whispering/src/lib/query/isomorphic/recorder.ts b/apps/whispering/src/lib/query/isomorphic/recorder.ts
-index c678f4d..742ba9d 100644
+index c678f4d..b1cd094 100644
 --- a/apps/whispering/src/lib/query/isomorphic/recorder.ts
 +++ b/apps/whispering/src/lib/query/isomorphic/recorder.ts
-@@ -22,6 +22,27 @@ const recorderKeys = {
+@@ -5,6 +5,7 @@ import { PATHS } from '$lib/constants/paths';
+ import { defineMutation, defineQuery, queryClient } from '$lib/query/client';
+ import { WhisperingErr } from '$lib/result';
+ import { desktopServices, services } from '$lib/services';
++import type { LiveStreamConfig } from '$lib/services/isomorphic/recorder/types';
+ import { settings } from '$lib/stores/settings.svelte';
+ import { notify } from './notify';
+ 
+@@ -22,6 +23,27 @@ const recorderKeys = {
   */
  let currentRecordingId: string | null = null;
  
@@ -4319,7 +6113,7 @@ index c678f4d..742ba9d 100644
  const invalidateRecorderState = () =>
  	queryClient.invalidateQueries({ queryKey: recorderKeys.recorderState });
  
-@@ -33,7 +54,7 @@ export const recorder = {
+@@ -33,7 +55,7 @@ export const recorder = {
  			const { data, error } = await recorderService().enumerateDevices();
  			if (error) {
  				return WhisperingErr({
@@ -4328,7 +6122,7 @@ index c678f4d..742ba9d 100644
  					serviceError: error,
  				});
  			}
-@@ -49,7 +70,7 @@ export const recorder = {
+@@ -49,7 +71,7 @@ export const recorder = {
  				await recorderService().getRecorderState();
  			if (getStateError) {
  				return WhisperingErr({
@@ -4337,7 +6131,36 @@ index c678f4d..742ba9d 100644
  					serviceError: getStateError,
  				});
  			}
-@@ -110,6 +131,14 @@ export const recorder = {
+@@ -60,9 +82,17 @@ export const recorder = {
+ 
+ 	startRecording: defineMutation({
+ 		mutationKey: recorderKeys.startRecording,
+-		mutationFn: async ({ toastId }: { toastId: string }) => {
+-			// Generate a unique recording ID that will serve as the file name
+-			const recordingId = nanoid();
++		mutationFn: async ({
++			toastId,
++			recordingId: providedRecordingId,
++			liveConfig,
++		}: {
++			toastId: string;
++			recordingId?: string;
++			liveConfig?: LiveStreamConfig;
++		}) => {
++			// Generate (or reuse) a unique recording ID that will serve as the file name
++			const recordingId = providedRecordingId ?? nanoid();
+ 
+ 			// Store the recording ID so it can be reused when stopping
+ 			currentRecordingId = recordingId;
+@@ -100,6 +130,7 @@ export const recorder = {
+ 					selectedDeviceId: settings.value['recording.cpal.deviceId'],
+ 					outputFolder,
+ 					sampleRate: settings.value['recording.cpal.sampleRate'],
++					liveConfig,
+ 				},
+ 			} as const;
+ 
+@@ -110,6 +141,14 @@ export const recorder = {
  						: settings.value['recording.method']
  				];
  
@@ -4352,7 +6175,7 @@ index c678f4d..742ba9d 100644
  			const { data: deviceAcquisitionOutcome, error: startRecordingError } =
  				await recorderService().startRecording(params, {
  					sendStatus: (options) =>
-@@ -117,8 +146,10 @@ export const recorder = {
+@@ -117,8 +156,10 @@ export const recorder = {
  				});
  
  			if (startRecordingError) {
@@ -4364,7 +6187,18 @@ index c678f4d..742ba9d 100644
  					serviceError: startRecordingError,
  				});
  			}
-@@ -140,7 +171,7 @@ export const recorder = {
+@@ -130,8 +171,9 @@ export const recorder = {
+ 	stopRecording: defineMutation({
+ 		mutationKey: recorderKeys.stopRecording,
+ 		mutationFn: async ({ toastId }: { toastId: string }) => {
++			const service = recorderService();
+ 			const { data: blob, error: stopRecordingError } =
+-				await recorderService().stopRecording({
++				await service.stopRecording({
+ 					sendStatus: (options) =>
+ 						notify.loading.execute({ id: toastId, ...options }),
+ 				});
+@@ -140,27 +182,28 @@ export const recorder = {
  				// Reset recording ID on error
  				currentRecordingId = null;
  				return WhisperingErr({
@@ -4373,7 +6207,14 @@ index c678f4d..742ba9d 100644
  					serviceError: stopRecordingError,
  				});
  			}
-@@ -153,7 +184,7 @@ export const recorder = {
+ 
+-			// Retrieve the stored recording ID
++			// Retrieve the stored recording ID and optional live ASR session ID
+ 			const recordingId = currentRecordingId;
++			const liveSessionId = service.consumeLastLiveSessionId?.() ?? undefined;
+ 
+ 			// Reset the recording ID now that we've retrieved it
+ 			currentRecordingId = null;
  
  			if (!recordingId) {
  				return WhisperingErr({
@@ -4382,7 +6223,16 @@ index c678f4d..742ba9d 100644
  					description:
  						'An internal error occurred: recording ID was not set when stopping the recording.',
  				});
-@@ -175,11 +206,14 @@ export const recorder = {
+ 			}
+ 
+-			// Return both blob and recordingId so they can be used together
+-			return Ok({ blob, recordingId });
++			// Return blob, recordingId, and optional liveSessionId together
++			return Ok({ blob, recordingId, liveSessionId });
+ 		},
+ 		onSettled: invalidateRecorderState,
+ 	}),
+@@ -175,11 +218,14 @@ export const recorder = {
  				});
  
  			// Reset recording ID when canceling
@@ -4439,11 +6289,45 @@ index e6a91a8..371f1ef 100644
  		},
  	}),
  };
+diff --git a/apps/whispering/src/lib/query/isomorphic/text.ts b/apps/whispering/src/lib/query/isomorphic/text.ts
+index b7eedf1..060bee4 100644
+--- a/apps/whispering/src/lib/query/isomorphic/text.ts
++++ b/apps/whispering/src/lib/query/isomorphic/text.ts
+@@ -1,5 +1,6 @@
+ import { defineMutation, defineQuery } from '$lib/query/client';
+ import { services } from '$lib/services';
++import type { PasteOptions } from '$lib/services/isomorphic/text/types';
+ 
+ const textKeys = {
+ 	clipboard: ['text', 'clipboard'] as const,
+@@ -21,13 +22,14 @@ export const text = {
+ 	}),
+ 	writeToCursor: defineMutation({
+ 		mutationKey: ['text', 'writeToCursor'],
+-		mutationFn: async ({ text }: { text: string }) => {
+-			// writeToCursor handles everything internally:
+-			// 1. Saves current clipboard
+-			// 2. Writes text to clipboard
+-			// 3. Simulates paste
+-			// 4. Restores original clipboard
+-			return await services.text.writeToCursor(text);
++		mutationFn: async ({
++			text,
++			options,
++		}: {
++			text: string;
++			options?: PasteOptions;
++		}) => {
++			return await services.text.writeToCursor(text, options);
+ 		},
+ 	}),
+ 	simulateEnterKeystroke: defineMutation({
 diff --git a/apps/whispering/src/lib/query/isomorphic/transcription.ts b/apps/whispering/src/lib/query/isomorphic/transcription.ts
-index eca5ef5..43f364f 100644
+index eca5ef5..4503e41 100644
 --- a/apps/whispering/src/lib/query/isomorphic/transcription.ts
 +++ b/apps/whispering/src/lib/query/isomorphic/transcription.ts
-@@ -1,8 +1,10 @@
+@@ -1,8 +1,16 @@
++import { invoke } from '@tauri-apps/api/core';
 +import { extractErrorMessage } from 'wellcrafted/error';
  import { Err, Ok, partitionResults, type Result } from 'wellcrafted/result';
  import { defineMutation, queryClient } from '$lib/query/client';
@@ -4451,27 +6335,83 @@ index eca5ef5..43f364f 100644
  import { desktopServices, services } from '$lib/services';
  import type { Recording } from '$lib/services/isomorphic/db';
 +import { selectAsrVocabulary } from '$lib/services/isomorphic/dictionary/recall';
++import {
++	normalize as normalizeDictionaryTerm,
++	type DictionaryStore,
++} from '$lib/services/isomorphic/dictionary/schema';
++import type { LiveStreamConfig } from '$lib/services/isomorphic/recorder/types';
  import { settings } from '$lib/stores/settings.svelte';
  import { rpc } from '..';
  import { db } from './db';
-@@ -12,6 +14,13 @@ const transcriptionKeys = {
+@@ -12,6 +20,56 @@ const transcriptionKeys = {
  	isTranscribing: ['transcription', 'isTranscribing'] as const,
  } as const;
  
++const LOOPBACK_HTTP_URL_RE =
++	/^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/|$)/i;
++
++let lastLoadedDictionaryStore: DictionaryStore | null = null;
++
++function getCachedDictionaryStoreSync(): DictionaryStore | null {
++	const fromService = (
++		services.dictionary as { getCachedStore?: () => DictionaryStore | null }
++	).getCachedStore?.();
++	if (fromService) {
++		lastLoadedDictionaryStore = fromService;
++		return fromService;
++	}
++	return lastLoadedDictionaryStore;
++}
++
++function mergeAsrVocabulary(
++	store: DictionaryStore | null,
++	extraTerms?: readonly string[],
++	limit = 80,
++	totalCap = 96,
++): string[] {
++	if (store) {
++		return selectAsrVocabulary(store, limit, extraTerms, totalCap);
++	}
++	if (!extraTerms?.length) return [];
++	const seen = new Set<string>();
++	const merged: string[] = [];
++	for (const raw of extraTerms) {
++		const term = raw.trim();
++		if (!term) continue;
++		const key = normalizeDictionaryTerm(term);
++		if (!key || seen.has(key)) continue;
++		seen.add(key);
++		merged.push(term);
++		if (merged.length >= totalCap) break;
++	}
++	return merged;
++}
++
 +export type TranscribeRecordingInput =
 +	| Recording
 +	| {
 +			recording: Recording;
 +			audioBlob?: Blob;
++			liveSessionId?: string;
++			extraVocabulary?: string[];
++			frozenDictionaryStore?: DictionaryStore | null;
 +	  };
 +
  export const transcription = {
  	isCurrentlyTranscribing() {
  		return (
-@@ -20,106 +29,156 @@ export const transcription = {
+@@ -20,108 +78,264 @@ export const transcription = {
  			}) > 0
  		);
  	},
+-	transcribeRecording: defineMutation({
+-		mutationKey: transcriptionKeys.isTranscribing,
+-		mutationFn: async (
+-			recording: Recording,
+-		): Promise<Result<string, WhisperingError>> => {
+-			// Fetch audio blob by ID
+-			const { data: audioBlob, error: getAudioBlobError } =
+-				await services.db.recordings.getAudioBlob(recording.id);
 +	warmupSelectedService() {
 +		if (
 +			settings.value['transcription.selectedTranscriptionService'] !==
@@ -4486,22 +6426,59 @@ index eca5ef5..43f364f 100644
 +			modelId: settings.value['transcription.speaches.modelId'],
 +		});
 +	},
- 	transcribeRecording: defineMutation({
- 		mutationKey: transcriptionKeys.isTranscribing,
--		mutationFn: async (
--			recording: Recording,
--		): Promise<Result<string, WhisperingError>> => {
--			// Fetch audio blob by ID
--			const { data: audioBlob, error: getAudioBlobError } =
--				await services.db.recordings.getAudioBlob(recording.id);
--
++	/**
++	 * Build a local loopback live ASR config in 0 ms using the in-memory dictionary cache
++	 * (zero disk I/O before mic start). Returns `liveConfig: undefined` whenever live ASR is
++	 * disabled, non-CPAL, non-Speaches, remote, or audio compression is enabled.
++	 */
++	prepareLocalLiveStream(
++		sessionId: string,
++		initialExtraTerms?: readonly string[],
++	): {
++		liveConfig?: LiveStreamConfig;
++		frozenBaseStore: DictionaryStore | null;
++		hydrateColdCache?: () => Promise<DictionaryStore | null>;
++	} {
++		const cachedStore = getCachedDictionaryStoreSync();
++		if (
++			typeof window === 'undefined' ||
++			!window.__TAURI_INTERNALS__ ||
++			settings.value['recording.method'] !== 'cpal' ||
++			settings.value['transcription.selectedTranscriptionService'] !==
++				'speaches' ||
++			!settings.value['transcription.speaches.liveEnabled'] ||
++			settings.value['transcription.compressionEnabled']
++		) {
++			return { frozenBaseStore: cachedStore };
++		}
++		const baseUrl = settings.value['transcription.speaches.baseUrl'].trim();
++		if (!LOOPBACK_HTTP_URL_RE.test(baseUrl)) {
++			return { frozenBaseStore: cachedStore };
++		}
+ 
 -			if (getAudioBlobError) {
 -				return WhisperingErr({
 -					title: '⚠️ Failed to fetch audio',
 -					description: `Unable to load audio for recording: ${getAudioBlobError.message}`,
 -				});
 -			}
--
++		const vocabulary = mergeAsrVocabulary(
++			cachedStore,
++			initialExtraTerms,
++			80,
++			96,
++		);
++		const outputLanguage = settings.value['transcription.outputLanguage'];
++		const prompt = settings.value['transcription.prompt'].trim();
++		const liveConfig: LiveStreamConfig = {
++			sessionId,
++			baseUrl,
++			model: settings.value['transcription.speaches.modelId'],
++			language: outputLanguage !== 'auto' ? outputLanguage : null,
++			prompt: prompt || null,
++			vocabulary: vocabulary.length > 0 ? vocabulary : null,
++		};
+ 
 -			const { error: setRecordingTranscribingError } =
 -				await db.recordings.update.execute({
 -					...recording,
@@ -4536,10 +6513,23 @@ index eca5ef5..43f364f 100644
 -							error: setRecordingTranscribingError,
 -						},
 -					});
--				}
++		const hydrateColdCache = !cachedStore
++			? async (): Promise<DictionaryStore | null> => {
++					try {
++						const { data: loaded, error } = await services.dictionary.load();
++						if (!error && loaded) {
++							lastLoadedDictionaryStore = loaded;
++							return loaded;
++						}
++					} catch {
++						// Fail-open: never block or surface errors from cold cache hydration.
++					}
++					return null;
+ 				}
 -				return Err(transcribeError);
 -			}
--
++			: undefined;
+ 
 -			const { error: setRecordingTranscribedTextError } =
 -				await db.recordings.update.execute({
 -					...recording,
@@ -4555,10 +6545,41 @@ index eca5ef5..43f364f 100644
 -						type: 'more-details',
 -						error: setRecordingTranscribedTextError,
 -					},
--				});
++		return { liveConfig, frozenBaseStore: cachedStore, hydrateColdCache };
++	},
++	/** Forward updated mid-recording vocabulary/prompt hints to the active Rust live WS client. */
++	updateLiveStreamHints(options: {
++		baseStore?: DictionaryStore | null;
++		extraVocabulary?: readonly string[];
++		prompt?: string;
++	}) {
++		if (typeof window === 'undefined' || !window.__TAURI_INTERNALS__) return;
++		const vocabulary = mergeAsrVocabulary(
++			options.baseStore ?? getCachedDictionaryStoreSync(),
++			options.extraVocabulary,
++			80,
++			96,
++		);
++		const prompt = (
++			options.prompt ?? settings.value['transcription.prompt']
++		).trim();
++		void invoke('update_live_stream_hints', {
++			vocabulary: vocabulary.length > 0 ? vocabulary : null,
++			prompt: prompt || null,
++		}).catch(() => {
++			// Best-effort live hints: silently ignore when no live stream is active.
++		});
++	},
++	transcribeRecording: defineMutation({
++		mutationKey: transcriptionKeys.isTranscribing,
 +		mutationFn: async (input: TranscribeRecordingInput) => {
 +			if ('recording' in input) {
-+				return transcribeSingleRecording(input.recording, input.audioBlob);
++				return transcribeSingleRecording(input.recording, {
++					preloadedAudioBlob: input.audioBlob,
++					liveSessionId: input.liveSessionId,
++					extraVocabulary: input.extraVocabulary,
++					frozenDictionaryStore: input.frozenDictionaryStore,
+ 				});
  			}
 -			return Ok(transcribedText);
 +			return transcribeSingleRecording(input);
@@ -4605,10 +6626,15 @@ index eca5ef5..43f364f 100644
  
 +async function transcribeSingleRecording(
 +	recording: Recording,
-+	preloadedAudioBlob?: Blob,
++	options: {
++		preloadedAudioBlob?: Blob;
++		liveSessionId?: string;
++		extraVocabulary?: string[];
++		frozenDictionaryStore?: DictionaryStore | null;
++	} = {},
 +): Promise<Result<string, WhisperingError>> {
 +	// Reuse in-memory audio blob when available to avoid re-scanning and re-reading from disk
-+	let audioBlob = preloadedAudioBlob;
++	let audioBlob = options.preloadedAudioBlob;
 +	if (!audioBlob) {
 +		const { data: loadedBlob, error: getAudioBlobError } =
 +			await services.db.recordings.getAudioBlob(recording.id);
@@ -4641,7 +6667,11 @@ index eca5ef5..43f364f 100644
 +		}
 +	}
 +	const { data: transcribedText, error: transcribeError } =
-+		await transcribeBlob(audioBlob).catch((error: unknown) =>
++		await transcribeBlob(audioBlob, {
++			liveSessionId: options.liveSessionId,
++			extraVocabulary: options.extraVocabulary,
++			frozenDictionaryStore: options.frozenDictionaryStore,
++		}).catch((error: unknown) =>
 +			WhisperingErr({
 +				title: 'Transcription failed',
 +				description: extractErrorMessage(error),
@@ -4705,38 +6735,58 @@ index eca5ef5..43f364f 100644
 +
  async function transcribeBlob(
  	blob: Blob,
++	options: {
++		liveSessionId?: string;
++		extraVocabulary?: string[];
++		frozenDictionaryStore?: DictionaryStore | null;
++	} = {},
  ): Promise<Result<string, WhisperingError>> {
-@@ -200,7 +259,17 @@ async function transcribeBlob(
+ 	const selectedService =
+ 		settings.value['transcription.selectedTranscriptionService'];
+@@ -200,7 +414,29 @@ async function transcribeBlob(
  							baseURL: settings.value['apiEndpoints.groq'] || undefined,
  						},
  					);
 -				case 'speaches':
 +				case 'speaches': {
-+					let vocabulary: string[] | undefined;
-+					try {
-+						const { data: store, error } = await services.dictionary.load();
-+						if (!error && store) {
-+							const terms = selectAsrVocabulary(store, 80);
-+							if (terms.length > 0) vocabulary = terms;
++					let store = options.frozenDictionaryStore ?? null;
++					if (!store) {
++						try {
++							const { data: loaded, error } = await services.dictionary.load();
++							if (!error && loaded) {
++								lastLoadedDictionaryStore = loaded;
++								store = loaded;
++							}
++						} catch {
++							// Fail-open: dictionary errors must never block transcription.
 +						}
-+					} catch {
-+						// Fail-open: dictionary errors must never block transcription.
 +					}
++					const merged = mergeAsrVocabulary(
++						store,
++						options.extraVocabulary,
++						80,
++						96,
++					);
++					const vocabulary = merged.length > 0 ? merged : undefined;
++					// Only forward live_session when the raw WAV blob was not re-encoded by compression.
++					const liveSessionId =
++						audioToTranscribe === blob ? options.liveSessionId : undefined;
  					return await services.transcriptions.speaches.transcribe(
  						audioToTranscribe,
  						{
-@@ -209,8 +278,10 @@ async function transcribeBlob(
+@@ -209,8 +445,11 @@ async function transcribeBlob(
  							temperature: settings.value['transcription.temperature'],
  							modelId: settings.value['transcription.speaches.modelId'],
  							baseUrl: settings.value['transcription.speaches.baseUrl'],
 +							vocabulary,
++							liveSessionId,
  						},
  					);
 +				}
  				case 'ElevenLabs':
  					return await services.transcriptions.elevenlabs.transcribe(
  						audioToTranscribe,
-@@ -278,7 +349,7 @@ async function transcribeBlob(
+@@ -278,7 +517,7 @@ async function transcribeBlob(
  				}
  				default:
  					return WhisperingErr({
@@ -4746,19 +6796,89 @@ index eca5ef5..43f364f 100644
  					});
  			}
 diff --git a/apps/whispering/src/lib/query/isomorphic/transformer.ts b/apps/whispering/src/lib/query/isomorphic/transformer.ts
-index 82ef99f..758d17a 100644
+index 82ef99f..e33bf9f 100644
 --- a/apps/whispering/src/lib/query/isomorphic/transformer.ts
 +++ b/apps/whispering/src/lib/query/isomorphic/transformer.ts
-@@ -16,7 +16,7 @@ import type {
+@@ -8,6 +8,16 @@ import {
+ 	type WhisperingResult,
+ } from '$lib/result';
+ import { services } from '$lib/services';
++import {
++	evaluateTransformOutput,
++	type TransformGuardDecision,
++	type TransformGuardMode,
++} from '$lib/services/isomorphic/completion/output-guard';
++import type {
++	ContextHomophoneHint,
++	PunctuationStyle,
++	RecordingContextSnapshot,
++} from '$lib/services/isomorphic/context/types';
+ import type {
+ 	Transformation,
+ 	TransformationRunCompleted,
+@@ -15,15 +25,55 @@ import type {
+ 	TransformationRunRunning,
  	TransformationStep,
  } from '$lib/services/isomorphic/db';
++import { createHotwordSession } from '$lib/services/isomorphic/dictionary/prompt';
++import { resolvePrimaryPromptRenderOptions } from '$lib/services/isomorphic/polish/directives';
++import {
++	applyPunctuationStyle,
++	stripXmlWrappers,
++} from '$lib/services/isomorphic/polish/punctuation';
++import {
++	normalizeSpokenVersions,
++	type PolishAnalysis,
++} from '$lib/services/isomorphic/polish/router';
++import { sanitizeInlineReplacement } from '$lib/services/isomorphic/polish/smart-punctuation';
++import { peekAppliedAutoRules } from '$lib/stores/last-dictation.svelte';
  import { settings } from '$lib/stores/settings.svelte';
 -import { asTemplateString, interpolateTemplate } from '$lib/utils/template';
-+import { createHotwordSession } from '$lib/services/isomorphic/dictionary/prompt';
  import { dbKeys } from './db';
++import { applyAutoApplyForRecording } from './dictionary';
++
++export type TransformPolishOptions = {
++	context?: RecordingContextSnapshot | null;
++	analysis?: PolishAnalysis;
++	punctuationStyle?: PunctuationStyle;
++	homophoneHints?: readonly ContextHomophoneHint[];
++	adaptiveEnabled?: boolean;
++	halfWidthCasual?: boolean;
++};
  
  const { TransformServiceError, TransformServiceErr } = createTaggedError(
-@@ -51,13 +51,13 @@ export const transformer = {
+ 	'TransformServiceError',
+ );
+ type TransformServiceError = ReturnType<typeof TransformServiceError>;
+ 
++export type TransformationRunCompletedWithGuard = TransformationRunCompleted & {
++	/** In-memory guardrail metadata (never persisted to disk schema). */
++	guardDecision?: TransformGuardDecision;
++};
++
++export type TransformationRunWithGuard =
++	| TransformationRunCompletedWithGuard
++	| TransformationRunFailed;
++
++export type TransformGuardStepOptions = {
++	mode?: TransformGuardMode;
++	hasSelfCorrection?: boolean;
++	/** Optional Track 2 1-shot retry hook when `inline_replace` collapses. */
++	onRetryPlain?: (
++		stepInput: string,
++		step: TransformationStep,
++	) => Promise<Result<string, string>>;
++};
++
+ const transformerKeys = {
+ 	transformInput: ['transformer', 'transformInput'] as const,
+ 	transformRecording: ['transformer', 'transformRecording'] as const,
+@@ -47,17 +97,18 @@ export const transformer = {
+ 						input,
+ 						transformation,
+ 						recordingId: null,
++						guardOptions: { mode: 'clipboard' },
+ 					});
  
  				if (transformationRunError)
  					return WhisperingErr({
@@ -4774,7 +6894,7 @@ index 82ef99f..758d17a 100644
  						description: transformationRun.error,
  						action: { type: 'more-details', error: transformationRun.error },
  					});
-@@ -65,7 +65,7 @@ export const transformer = {
+@@ -65,7 +116,7 @@ export const transformer = {
  
  				if (!transformationRun.output) {
  					return WhisperingErr({
@@ -4783,21 +6903,24 @@ index 82ef99f..758d17a 100644
  						description: 'The transformation completed but produced no output.',
  					});
  				}
-@@ -91,36 +91,42 @@ export const transformer = {
+@@ -91,36 +142,47 @@ export const transformer = {
  		mutationFn: async ({
  			recordingId,
  			transformation,
 +			input,
++			mode,
++			hasSelfCorrection,
++			onRetryPlain,
++			polish,
  		}: {
  			recordingId: string;
  			transformation: Transformation;
-+			input?: string;
- 		}): Promise<
- 			Result<
- 				TransformationRunCompleted | TransformationRunFailed,
- 				WhisperingError
- 			>
- 		> => {
+-		}): Promise<
+-			Result<
+-				TransformationRunCompleted | TransformationRunFailed,
+-				WhisperingError
+-			>
+-		> => {
 -			const { data: recording, error: getRecordingError } =
 -				await services.db.recordings.getById(recordingId);
 -			if (getRecordingError || !recording) {
@@ -4807,6 +6930,12 @@ index 82ef99f..758d17a 100644
 -						getRecordingError?.message ??
 -						'Could not find the selected recording.',
 -				});
++			input?: string;
++			mode?: TransformGuardMode;
++			hasSelfCorrection?: boolean;
++			onRetryPlain?: TransformGuardStepOptions['onRetryPlain'];
++			polish?: TransformPolishOptions;
++		}): Promise<Result<TransformationRunWithGuard, WhisperingError>> => {
 +			let transcribedText = input;
 +			if (transcribedText === undefined) {
 +				const { data: recording, error: getRecordingError } =
@@ -4828,6 +6957,8 @@ index 82ef99f..758d17a 100644
 +					input: transcribedText,
  					transformation,
  					recordingId,
++					guardOptions: { mode, hasSelfCorrection, onRetryPlain },
++					polish,
  				});
  
  			if (transformationRunError)
@@ -4837,22 +6968,203 @@ index 82ef99f..758d17a 100644
  					serviceError: transformationRunError,
  				});
  
-@@ -142,9 +148,11 @@ export const transformer = {
+@@ -139,13 +201,178 @@ export const transformer = {
+ 	}),
+ };
+ 
++async function executePromptProvider({
++	step,
++	systemPrompt,
++	userPrompt,
++}: {
++	step: TransformationStep;
++	systemPrompt: string;
++	userPrompt: string;
++}): Promise<Result<string, string>> {
++	const provider = step['prompt_transform.inference.provider'];
++
++	switch (provider) {
++		case 'OpenAI': {
++			const { data: completionResponse, error: completionError } =
++				await services.completions.openai.complete({
++					apiKey: settings.value['apiKeys.openai'],
++					systemPrompt,
++					userPrompt,
++					model: step['prompt_transform.inference.provider.OpenAI.model'],
++				});
++
++			if (completionError) {
++				return Err(completionError.message);
++			}
++
++			return Ok(completionResponse);
++		}
++
++		case 'Groq': {
++			const model = step['prompt_transform.inference.provider.Groq.model'];
++			const { data: completionResponse, error: completionError } =
++				await services.completions.groq.complete({
++					apiKey: settings.value['apiKeys.groq'],
++					model,
++					systemPrompt,
++					userPrompt,
++				});
++
++			if (completionError) {
++				return Err(completionError.message);
++			}
++
++			return Ok(completionResponse);
++		}
++
++		case 'Anthropic': {
++			const { data: completionResponse, error: completionError } =
++				await services.completions.anthropic.complete({
++					apiKey: settings.value['apiKeys.anthropic'],
++					model: step['prompt_transform.inference.provider.Anthropic.model'],
++					systemPrompt,
++					userPrompt,
++				});
++
++			if (completionError) {
++				return Err(completionError.message);
++			}
++
++			return Ok(completionResponse);
++		}
++
++		case 'Google': {
++			const { data: completion, error: completionError } =
++				await services.completions.google.complete({
++					apiKey: settings.value['apiKeys.google'],
++					model: step['prompt_transform.inference.provider.Google.model'],
++					systemPrompt,
++					userPrompt,
++				});
++
++			if (completionError) {
++				return Err(completionError.message);
++			}
++
++			return Ok(completion);
++		}
++
++		case 'OpenRouter': {
++			const { data: completionResponse, error: completionError } =
++				await services.completions.openrouter.complete({
++					apiKey: settings.value['apiKeys.openrouter'],
++					model: step['prompt_transform.inference.provider.OpenRouter.model'],
++					systemPrompt,
++					userPrompt,
++				});
++
++			if (completionError) {
++				return Err(completionError.message);
++			}
++
++			return Ok(completionResponse);
++		}
++
++		case 'Custom': {
++			const model =
++				step['prompt_transform.inference.provider.Custom.model']?.trim();
++
++			// baseUrl is per-step because local LLM setups often have multiple endpoints
++			// (Ollama, LM Studio, llama.cpp) running on different ports
++			const stepBaseUrl =
++				step['prompt_transform.inference.provider.Custom.baseUrl']?.trim();
++			// Fall back to global default from Settings → API Keys → Custom section
++			const defaultBaseUrl =
++				settings.value['completion.custom.baseUrl']?.trim();
++			// Use || so empty string falls back to next value (cleared field = use default)
++			const baseUrl = stepBaseUrl || defaultBaseUrl || '';
++
++			// API key is global because most local endpoints don't require auth
++			const { data: completionResponse, error: completionError } =
++				await services.completions.custom.complete({
++					apiKey: settings.value['apiKeys.custom'],
++					model,
++					baseUrl,
++					systemPrompt,
++					userPrompt,
++				});
++
++			if (completionError) {
++				return Err(completionError.message);
++			}
++
++			return Ok(completionResponse);
++		}
++
++		default:
++			return Err(`Unsupported provider: ${provider}`);
++	}
++}
++
++type HandleStepOutcome = {
++	output: string;
++	guardDecision?: TransformGuardDecision;
++	fellBackRaw?: boolean;
++};
++
++export function buildPrimaryPromptRenderOptions(
++	polish: TransformPolishOptions | undefined,
++	isPrimaryPromptStep: boolean,
++) {
++	return resolvePrimaryPromptRenderOptions(
++		polish
++			? {
++					context: polish.context,
++					level: polish.analysis?.level,
++					punctuationStyle: polish.punctuationStyle,
++					homophoneHints: polish.homophoneHints,
++					adaptiveEnabled: polish.adaptiveEnabled,
++				}
++			: undefined,
++		isPrimaryPromptStep,
++	);
++}
++
  async function handleStep({
  	input,
  	step,
 +	hotwords,
++	recordingId,
++	outputGuardEnabled,
++	guardOptions,
++	polish,
++	isPrimaryPromptStep,
  }: {
  	input: string;
  	step: TransformationStep;
+-}): Promise<Result<string, string>> {
 +	hotwords: ReturnType<typeof createHotwordSession>;
- }): Promise<Result<string, string>> {
++	recordingId: string | null;
++	outputGuardEnabled: boolean;
++	guardOptions?: TransformGuardStepOptions;
++	polish?: TransformPolishOptions;
++	isPrimaryPromptStep: boolean;
++}): Promise<Result<HandleStepOutcome, string>> {
  	switch (step.type) {
  		case 'find_replace': {
-@@ -166,13 +174,10 @@ async function handleStep({
+ 			const findText = step['find_replace.findText'];
+@@ -155,144 +382,155 @@ async function handleStep({
+ 			if (useRegex) {
+ 				try {
+ 					const regex = new RegExp(findText, 'g');
+-					return Ok(input.replace(regex, replaceText));
++					return Ok({ output: input.replace(regex, replaceText) });
+ 				} catch (error) {
+ 					return Err(`Invalid regex pattern: ${extractErrorMessage(error)}`);
+ 				}
+ 			}
+ 
+-			return Ok(input.replaceAll(findText, replaceText));
++			return Ok({ output: input.replaceAll(findText, replaceText) });
+ 		}
  
  		case 'prompt_transform': {
- 			const provider = step['prompt_transform.inference.provider'];
+-			const provider = step['prompt_transform.inference.provider'];
 -			const systemPrompt = interpolateTemplate(
 -				asTemplateString(step['prompt_transform.systemPromptTemplate']),
 -				{ input },
@@ -4860,42 +7172,365 @@ index 82ef99f..758d17a 100644
 -			const userPrompt = interpolateTemplate(
 -				asTemplateString(step['prompt_transform.userPromptTemplate']),
 -				{ input },
++			const punctuationStyle = polish?.punctuationStyle ?? 'formal';
++			const inlineCtx = polish?.context?.inlineEditContext ?? null;
++			const { applyAdaptive, initialLevel, renderOptions } =
++				buildPrimaryPromptRenderOptions(polish, isPrimaryPromptStep);
++
 +			const { systemPrompt, userPrompt } = await hotwords.render(
 +				input,
 +				step['prompt_transform.systemPromptTemplate'],
 +				step['prompt_transform.userPromptTemplate'],
++				renderOptions,
  			);
  
- 			switch (provider) {
-@@ -346,6 +351,7 @@ async function runTransformation({
+-			switch (provider) {
+-				case 'OpenAI': {
+-					const { data: completionResponse, error: completionError } =
+-						await services.completions.openai.complete({
+-							apiKey: settings.value['apiKeys.openai'],
+-							systemPrompt,
+-							userPrompt,
+-							model: step['prompt_transform.inference.provider.OpenAI.model'],
+-						});
+-
+-					if (completionError) {
+-						return Err(completionError.message);
+-					}
+-
+-					return Ok(completionResponse);
+-				}
+-
+-				case 'Groq': {
+-					const model = step['prompt_transform.inference.provider.Groq.model'];
+-					const { data: completionResponse, error: completionError } =
+-						await services.completions.groq.complete({
+-							apiKey: settings.value['apiKeys.groq'],
+-							model,
+-							systemPrompt,
+-							userPrompt,
+-						});
+-
+-					if (completionError) {
+-						return Err(completionError.message);
+-					}
+-
+-					return Ok(completionResponse);
+-				}
+-
+-				case 'Anthropic': {
+-					const { data: completionResponse, error: completionError } =
+-						await services.completions.anthropic.complete({
+-							apiKey: settings.value['apiKeys.anthropic'],
+-							model:
+-								step['prompt_transform.inference.provider.Anthropic.model'],
+-							systemPrompt,
+-							userPrompt,
+-						});
+-
+-					if (completionError) {
+-						return Err(completionError.message);
+-					}
++			const completionResult = await executePromptProvider({
++				step,
++				systemPrompt,
++				userPrompt,
++			});
++			if (isErr(completionResult)) {
++				return completionResult;
++			}
+ 
+-					return Ok(completionResponse);
+-				}
++			let usedInlineReplace = Boolean(
++				isPrimaryPromptStep && polish && initialLevel === 'inline_replace',
++			);
++			const effectiveMode: TransformGuardMode =
++				recordingId === null
++					? 'clipboard'
++					: usedInlineReplace
++						? 'inline_replace'
++						: (guardOptions?.mode ?? 'dictation');
++			const hasSelfCorrection =
++				polish?.analysis?.hasSelfCorrection ?? guardOptions?.hasSelfCorrection;
++
++			let guardDecision: TransformGuardDecision | undefined;
++			let fellBackRaw = false;
++			let output = completionResult.data;
++
++			// Track 1 guardrail runs BEFORE Track 2 applyPunctuationStyle on raw LLM output (#19).
++			if (outputGuardEnabled) {
++				let decision = evaluateTransformOutput({
++					spoken: input,
++					output,
++					mode: effectiveMode,
++					systemPrompt,
++					hasSelfCorrection,
++				});
+ 
+-				case 'Google': {
+-					const { data: completion, error: completionError } =
+-						await services.completions.google.complete({
+-							apiKey: settings.value['apiKeys.google'],
+-							model: step['prompt_transform.inference.provider.Google.model'],
+-							systemPrompt,
+-							userPrompt,
++				if (decision.action === 'retry_plain') {
++					if (usedInlineReplace && polish) {
++						// Track 1 <-> Track 2 recovery: re-polish once in 'light' without inline tags.
++						usedInlineReplace = false;
++						const retryRender = await hotwords.render(
++							input,
++							step['prompt_transform.systemPromptTemplate'],
++							step['prompt_transform.userPromptTemplate'],
++							applyAdaptive
++								? {
++										includeAdaptiveLegend: true,
++										adaptive: {
++											level: 'light',
++											punctuationStyle,
++											appTier: polish.context?.appTier ?? 'unknown',
++											inlineEditContext: null,
++											homophoneHints: polish.homophoneHints,
++											contextTerms: polish.context?.contextTerms,
++										},
++									}
++								: undefined,
++						);
++						const retryCompletion = await executePromptProvider({
++							step,
++							systemPrompt: retryRender.systemPrompt,
++							userPrompt: retryRender.userPrompt,
+ 						});
+-
+-					if (completionError) {
+-						return Err(completionError.message);
++						if (!isErr(retryCompletion)) {
++							decision = evaluateTransformOutput({
++								spoken: input,
++								output: retryCompletion.data,
++								mode: 'dictation',
++								systemPrompt: retryRender.systemPrompt,
++								hasSelfCorrection,
++							});
++						} else {
++							decision = { ...decision, action: 'fallback_raw' };
++						}
++					} else if (guardOptions?.onRetryPlain) {
++						const retryResult = await guardOptions.onRetryPlain(input, step);
++						if (!isErr(retryResult)) {
++							decision = evaluateTransformOutput({
++								spoken: input,
++								output: retryResult.data,
++								mode: 'dictation',
++								systemPrompt,
++								hasSelfCorrection,
++							});
++						} else {
++							decision = { ...decision, action: 'fallback_raw' };
++						}
++					} else {
++						decision = { ...decision, action: 'fallback_raw' };
+ 					}
+-
+-					return Ok(completion);
+ 				}
+ 
+-				case 'OpenRouter': {
+-					const { data: completionResponse, error: completionError } =
+-						await services.completions.openrouter.complete({
+-							apiKey: settings.value['apiKeys.openrouter'],
+-							model:
+-								step['prompt_transform.inference.provider.OpenRouter.model'],
+-							systemPrompt,
+-							userPrompt,
+-						});
+-
+-					if (completionError) {
+-						return Err(completionError.message);
+-					}
+-
+-					return Ok(completionResponse);
++				guardDecision = decision;
++				if (decision.action === 'fallback_raw') {
++					fellBackRaw = true;
++					output = decision.text;
++					console.warn(
++						`[transformer] output guard fallback (${decision.reason}): spokenUnits=${decision.spokenUnits} outputUnits=${decision.outputUnits} snippet=${JSON.stringify(decision.rawOutputSnippet)}`,
++					);
++				} else {
++					output = decision.text;
+ 				}
++			}
+ 
+-				case 'Custom': {
+-					const model =
+-						step['prompt_transform.inference.provider.Custom.model']?.trim();
+-
+-					// baseUrl is per-step because local LLM setups often have multiple endpoints
+-					// (Ollama, LM Studio, llama.cpp) running on different ports
+-					const stepBaseUrl =
+-						step['prompt_transform.inference.provider.Custom.baseUrl']?.trim();
+-					// Fall back to global default from Settings → API Keys → Custom section
+-					const defaultBaseUrl =
+-						settings.value['completion.custom.baseUrl']?.trim();
+-					// Use || so empty string falls back to next value (cleared field = use default)
+-					const baseUrl = stepBaseUrl || defaultBaseUrl || '';
+-
+-					// API key is global because most local endpoints don't require auth
+-					const { data: completionResponse, error: completionError } =
+-						await services.completions.custom.complete({
+-							apiKey: settings.value['apiKeys.custom'],
+-							model,
+-							baseUrl,
+-							systemPrompt,
+-							userPrompt,
+-						});
+-
+-					if (completionError) {
+-						return Err(completionError.message);
+-					}
+-
+-					return Ok(completionResponse);
+-				}
++			// Manual clipboard transforms (no polish options) preserve exact guarded output.
++			if (!isPrimaryPromptStep || !polish) {
++				return Ok({ output, guardDecision, fellBackRaw });
++			}
+ 
+-				default:
+-					return Err(`Unsupported provider: ${provider}`);
++			output = stripXmlWrappers(output);
++			output = normalizeSpokenVersions(output);
++			output = applyPunctuationStyle(output, punctuationStyle, {
++				halfWidthCasual: polish.halfWidthCasual,
++			});
++			if (
++				usedInlineReplace &&
++				(!guardDecision || guardDecision.action === 'accept') &&
++				inlineCtx &&
++				output
++			) {
++				output = sanitizeInlineReplacement(
++					output,
++					inlineCtx.before,
++					inlineCtx.selected,
++					inlineCtx.after,
++				);
+ 			}
++			return Ok({ output: output || input, guardDecision, fellBackRaw });
+ 		}
+ 
+ 		default:
+@@ -304,16 +542,15 @@ async function runTransformation({
+ 	input,
+ 	transformation,
+ 	recordingId,
++	guardOptions,
++	polish,
+ }: {
+ 	input: string;
+ 	transformation: Transformation;
+ 	recordingId: string | null;
+-}): Promise<
+-	Result<
+-		TransformationRunCompleted | TransformationRunFailed,
+-		TransformServiceError
+-	>
+-> {
++	guardOptions?: TransformGuardStepOptions;
++	polish?: TransformPolishOptions;
++}): Promise<Result<TransformationRunWithGuard, TransformServiceError>> {
+ 	if (!input.trim()) {
+ 		return TransformServiceErr({
+ 			message: 'Empty input. Please enter some text to transform',
+@@ -346,9 +583,20 @@ async function runTransformation({
  			message: 'Unable to start transformation run',
  		});
  
+-	let currentInput = input;
+-
+-	for (const step of transformation.steps) {
 +	const hotwords = createHotwordSession(services.dictionary);
- 	let currentInput = input;
- 
- 	for (const step of transformation.steps) {
-@@ -365,6 +371,7 @@ async function runTransformation({
++	const outputGuardEnabled = settings.value['transformation.outputGuardEnabled'];
++	const primaryPromptStepIndex = transformation.steps.findIndex(
++		(s) => s.type === 'prompt_transform',
++	);
++	let currentInput =
++		recordingId !== null
++			? await applyAutoApplyForRecording(input, recordingId)
++			: input;
++	let fellBackRaw = false;
++	let lastGuardDecision: TransformGuardDecision | undefined;
++
++	for (let stepIdx = 0; stepIdx < transformation.steps.length; stepIdx++) {
++		const step = transformation.steps[stepIdx]!;
+ 		const {
+ 			data: newTransformationStepRun,
+ 			error: addTransformationStepRunError,
+@@ -365,6 +613,12 @@ async function runTransformation({
  		const handleStepResult = await handleStep({
  			input: currentInput,
  			step,
 +			hotwords,
++			recordingId,
++			outputGuardEnabled,
++			guardOptions,
++			polish,
++			isPrimaryPromptStep: stepIdx === primaryPromptStepIndex,
  		});
  
  		if (isErr(handleStepResult)) {
-@@ -409,5 +416,13 @@ async function runTransformation({
+@@ -383,7 +637,18 @@ async function runTransformation({
+ 			return Ok(markedFailedTransformationRun);
+ 		}
+ 
+-		const handleStepOutput = handleStepResult.data;
++		const {
++			output: handleStepOutput,
++			guardDecision: stepGuardDecision,
++			fellBackRaw: stepFellBackRaw,
++		} = handleStepResult.data;
++
++		if (stepGuardDecision) {
++			lastGuardDecision = stepGuardDecision;
++		}
++		if (stepFellBackRaw) {
++			fellBackRaw = true;
++		}
+ 
+ 		const { error: markTransformationRunStepAsCompletedError } =
+ 			await services.db.runs.completeStep(
+@@ -409,5 +674,29 @@ async function runTransformation({
  		return TransformServiceErr({
  			message: 'Unable to save completed transformation run',
  		});
-+	void hotwords
-+		.recordHotwordHits(input, currentInput)
-+		.then((count) => {
-+			if (count) {
-+				void queryClient.invalidateQueries({ queryKey: ['dictionary', 'store'] });
-+			}
-+		})
-+		.catch(() => console.warn('Could not record dictionary hits.'));
- 	return Ok(markedCompletedTransformationRun);
+-	return Ok(markedCompletedTransformationRun);
++	// Skip crediting dictionary hits when output fell back verbatim to raw input.
++	if (!fellBackRaw) {
++		const autoAppliedIds = peekAppliedAutoRules(recordingId).map(
++			(rule) => rule.entryId,
++		);
++		void hotwords
++			.recordHotwordHits(input, currentInput, autoAppliedIds)
++			.then((count) => {
++				if (count) {
++					void queryClient.invalidateQueries({
++						queryKey: ['dictionary', 'store'],
++					});
++				}
++			})
++			.catch(() => console.warn('Could not record dictionary hits.'));
++	}
++
++	return Ok(
++		lastGuardDecision
++			? {
++					...markedCompletedTransformationRun,
++					guardDecision: lastGuardDecision,
++				}
++			: markedCompletedTransformationRun,
++	);
  }
 diff --git a/apps/whispering/src/lib/services/desktop/global-shortcut-manager.ts b/apps/whispering/src/lib/services/desktop/global-shortcut-manager.ts
 index 18d7c5d..4a9701e 100644
@@ -5525,10 +8160,45 @@ index 0ce4b36..ff2a19c 100644
  	command: CommandServiceLive,
  	ffmpeg: FfmpegServiceLive,
 diff --git a/apps/whispering/src/lib/services/desktop/recorder/cpal.ts b/apps/whispering/src/lib/services/desktop/recorder/cpal.ts
-index e5924b4..d5d3080 100644
+index e5924b4..5214691 100644
 --- a/apps/whispering/src/lib/services/desktop/recorder/cpal.ts
 +++ b/apps/whispering/src/lib/services/desktop/recorder/cpal.ts
-@@ -116,7 +116,7 @@ export function createCpalRecorderService(): RecorderService {
+@@ -1,6 +1,4 @@
+ import { invoke as tauriInvoke } from '@tauri-apps/api/core';
+-import { remove } from '@tauri-apps/plugin-fs';
+-import { extractErrorMessage } from 'wellcrafted/error';
+ import { Err, Ok, type Result, tryAsync } from 'wellcrafted/result';
+ import type {
+ 	CancelRecordingResult,
+@@ -27,6 +25,7 @@ type AudioRecording = {
+ 	channels: number;
+ 	durationSeconds: number;
+ 	filePath?: string;
++	liveSessionId?: string | null;
+ };
+ 
+ /**
+@@ -35,6 +34,7 @@ type AudioRecording = {
+  * for desktop audio recording using the CPAL library.
+  */
+ export function createCpalRecorderService(): RecorderService {
++	let lastLiveSessionId: string | null = null;
+ 	/**
+ 	 * Enumerates available recording devices from the system.
+ 	 */
+@@ -91,9 +91,11 @@ export function createCpalRecorderService(): RecorderService {
+ 				recordingId,
+ 				outputFolder,
+ 				sampleRate,
++				liveConfig,
+ 			}: CpalRecordingParams,
+ 			{ sendStatus },
+ 		): Promise<Result<DeviceAcquisitionOutcome, RecorderServiceError>> => {
++			lastLiveSessionId = null;
+ 			const { data: devices, error: enumerateError } = await enumerateDevices();
+ 			if (enumerateError) return Err(enumerateError);
+ 
+@@ -116,7 +118,7 @@ export function createCpalRecorderService(): RecorderService {
  
  				if (!selectedDeviceId) {
  					sendStatus({
@@ -5537,7 +8207,7 @@ index e5924b4..d5d3080 100644
  						description:
  							"No worries! We'll find the best microphone for you automatically...",
  					});
-@@ -134,7 +134,7 @@ export function createCpalRecorderService(): RecorderService {
+@@ -134,7 +136,7 @@ export function createCpalRecorderService(): RecorderService {
  					return Ok({ outcome: 'success', deviceId: selectedDeviceId });
  
  				sendStatus({
@@ -5546,7 +8216,7 @@ index e5924b4..d5d3080 100644
  					description:
  						"That microphone isn't available. Let's try finding another one...",
  				});
-@@ -155,7 +155,7 @@ export function createCpalRecorderService(): RecorderService {
+@@ -155,7 +157,7 @@ export function createCpalRecorderService(): RecorderService {
  
  			// Now initialize recording with the chosen device
  			sendStatus({
@@ -5555,7 +8225,15 @@ index e5924b4..d5d3080 100644
  				description:
  					'Initializing your recording session and checking microphone access...',
  			});
-@@ -181,17 +181,20 @@ export function createCpalRecorderService(): RecorderService {
+@@ -172,6 +174,7 @@ export function createCpalRecorderService(): RecorderService {
+ 					recordingId,
+ 					outputFolder,
+ 					sampleRate: sampleRateNum,
++					liveConfig: liveConfig ?? null,
+ 				},
+ 			);
+ 			if (initRecordingSessionError)
+@@ -181,17 +184,20 @@ export function createCpalRecorderService(): RecorderService {
  				});
  
  			sendStatus({
@@ -5578,9 +8256,17 @@ index e5924b4..d5d3080 100644
  
  			return Ok(deviceOutcome);
  		},
-@@ -214,17 +217,30 @@ export function createCpalRecorderService(): RecorderService {
+@@ -208,23 +214,38 @@ export function createCpalRecorderService(): RecorderService {
+ 			const { data: audioRecording, error: stopRecordingError } =
+ 				await invoke<AudioRecording>('stop_recording');
+ 			if (stopRecordingError) {
++				lastLiveSessionId = null;
+ 				return RecorderServiceErr({
+ 					message: 'Unable to save your recording. Please try again.',
+ 				});
  			}
  
++			lastLiveSessionId = audioRecording.liveSessionId ?? null;
  			const { filePath } = audioRecording;
 +			// Close the recording session immediately so the WAV file handle is released
 +			// before reading, overwriting, or deleting the file on Windows.
@@ -5611,7 +8297,7 @@ index e5924b4..d5d3080 100644
  				description: 'Loading your recording from disk...',
  			});
  
-@@ -234,18 +250,6 @@ export function createCpalRecorderService(): RecorderService {
+@@ -234,18 +255,6 @@ export function createCpalRecorderService(): RecorderService {
  				return RecorderServiceErr({
  					message: `Unable to read recording file: ${readRecordingFileError.message}`,
  				});
@@ -5630,7 +8316,15 @@ index e5924b4..d5d3080 100644
  
  			return Ok(blob);
  		},
-@@ -275,7 +279,7 @@ export function createCpalRecorderService(): RecorderService {
+@@ -259,6 +268,7 @@ export function createCpalRecorderService(): RecorderService {
+ 		cancelRecording: async ({
+ 			sendStatus,
+ 		}): Promise<Result<CancelRecordingResult, RecorderServiceError>> => {
++			lastLiveSessionId = null;
+ 			// Check current state first
+ 			const { data: recordingId, error: getRecordingIdError } = await invoke<
+ 				string | null
+@@ -275,48 +285,27 @@ export function createCpalRecorderService(): RecorderService {
  			}
  
  			sendStatus({
@@ -5639,37 +8333,29 @@ index e5924b4..d5d3080 100644
  				description:
  					'Safely stopping your recording and cleaning up resources...',
  			});
-@@ -284,6 +288,19 @@ export function createCpalRecorderService(): RecorderService {
- 			const { data: audioRecording } =
- 				await invoke<AudioRecording>('stop_recording');
  
-+			// Close the recording session BEFORE deleting so Windows releases the WAV file handle
-+			sendStatus({
-+				title: 'Closing Session',
-+				description: 'Cleaning up recording resources...',
-+			});
-+			const { error: closeError } = await invoke<void>(
-+				'close_recording_session',
-+			);
-+			if (closeError) {
-+				// Log but don't fail the cancel operation
-+				console.error('Failed to close recording session:', closeError);
-+			}
-+
- 			// If there's a file path, delete the file using Tauri FS plugin
- 			if (audioRecording?.filePath) {
- 				const { filePath } = audioRecording;
-@@ -296,25 +313,12 @@ export function createCpalRecorderService(): RecorderService {
- 				});
- 				if (removeError)
- 					sendStatus({
+-			// First get the recording data to know if there's a file to delete
+-			const { data: audioRecording } =
+-				await invoke<AudioRecording>('stop_recording');
+-
+-			// If there's a file path, delete the file using Tauri FS plugin
+-			if (audioRecording?.filePath) {
+-				const { filePath } = audioRecording;
+-				const { error: removeError } = await tryAsync({
+-					try: () => remove(filePath),
+-					catch: (error) =>
+-						RecorderServiceErr({
+-							message: `Failed to delete recording file: ${extractErrorMessage(error)}`,
+-						}),
+-				});
+-				if (removeError)
+-					sendStatus({
 -						title: '❌ Error Deleting Recording File',
-+						title: 'Error Deleting Recording File',
- 						description:
- 							"We couldn't delete the recording file. Continuing with the cancellation process...",
- 					});
- 			}
- 
+-						description:
+-							"We couldn't delete the recording file. Continuing with the cancellation process...",
+-					});
+-			}
+-
 -			// Close the recording session after cancelling
 -			sendStatus({
 -				title: '🔄 Closing Session',
@@ -5681,11 +8367,25 @@ index e5924b4..d5d3080 100644
 -			if (closeError) {
 -				// Log but don't fail the cancel operation
 -				console.error('Failed to close recording session:', closeError);
--			}
--
++			// Invoke native cancel_recording directly so Rust aborts the WAV writer without flushing,
++			// cancels any active live ASR stream immediately, closes the handle, and deletes the file.
++			const { error: cancelError } = await invoke<void>('cancel_recording');
++			if (cancelError) {
++				console.error('Failed to cancel recording natively:', cancelError);
++				await invoke<void>('close_recording_session');
+ 			}
+ 
  			return Ok({ status: 'cancelled' });
  		},
++
++		consumeLastLiveSessionId: () => {
++			const sid = lastLiveSessionId;
++			lastLiveSessionId = null;
++			return sid;
++		},
  	};
+ }
+ 
 diff --git a/apps/whispering/src/lib/services/desktop/recorder/ffmpeg.ts b/apps/whispering/src/lib/services/desktop/recorder/ffmpeg.ts
 index 8093ab3..22d31ae 100644
 --- a/apps/whispering/src/lib/services/desktop/recorder/ffmpeg.ts
@@ -6209,7 +8909,7 @@ index 784d82c..0614665 100644
  
  			revokeAudioUrl: (recordingId) => {
 diff --git a/apps/whispering/src/lib/services/isomorphic/db/file-system.ts b/apps/whispering/src/lib/services/isomorphic/db/file-system.ts
-index f1c95b1..6f75b44 100644
+index f1c95b1..145d093 100644
 --- a/apps/whispering/src/lib/services/isomorphic/db/file-system.ts
 +++ b/apps/whispering/src/lib/services/isomorphic/db/file-system.ts
 @@ -6,6 +6,7 @@ import {
@@ -6220,7 +8920,62 @@ index f1c95b1..6f75b44 100644
  	writeTextFile,
  } from '@tauri-apps/plugin-fs';
  import { type } from 'arktype';
-@@ -222,16 +223,36 @@ export function createFileSystemDb(): DbService {
+@@ -17,47 +18,16 @@ import { PATHS } from '$lib/constants/paths';
+ import { FsServiceLive } from '$lib/services/desktop/fs';
+ import type { Recording } from './models';
+ import { Transformation, TransformationRun } from './models';
++import {
++	markdownToRecording,
++	parseRecordingMarkdown,
++	RecordingFrontMatter,
++	recordingToMarkdown,
++} from './recording-markdown';
+ import type { DbService } from './types';
+ import { DbServiceErr } from './types';
+ 
+-/**
+- * Schema validator for Recording front matter (everything except transcribedText)
+- */
+-const RecordingFrontMatter = type({
+-	id: 'string',
+-	title: 'string',
+-	subtitle: 'string',
+-	timestamp: 'string',
+-	createdAt: 'string',
+-	updatedAt: 'string',
+-	transcriptionStatus: '"UNPROCESSED" | "TRANSCRIBING" | "DONE" | "FAILED"',
+-});
+-
+-type RecordingFrontMatter = typeof RecordingFrontMatter.infer;
+-
+-/**
+- * Convert Recording to markdown format (frontmatter + body)
+- */
+-function recordingToMarkdown(recording: Recording): string {
+-	const { transcribedText, ...frontMatter } = recording;
+-	return matter.stringify(transcribedText ?? '', frontMatter);
+-}
+-
+-/**
+- * Convert markdown file (YAML frontmatter + body) to Recording
+- */
+-function markdownToRecording({
+-	frontMatter,
+-	body,
+-}: {
+-	frontMatter: RecordingFrontMatter;
+-	body: string;
+-}): Recording {
+-	return {
+-		...frontMatter,
+-		transcribedText: body,
+-	};
+-}
++export { parseRecordingMarkdown, recordingToMarkdown };
+ 
+ /**
+  * Reads all markdown files from a directory using the Rust command.
+@@ -222,16 +192,36 @@ export function createFileSystemDb(): DbService {
  
  						await Promise.all(
  							paramsArray.map(async ({ recording, audio }) => {
@@ -6265,7 +9020,7 @@ index f1c95b1..6f75b44 100644
  
  								// 2. Create .md file with front matter
  								const mdContent = recordingToMarkdown(recording);
-@@ -298,6 +319,7 @@ export function createFileSystemDb(): DbService {
+@@ -298,6 +288,7 @@ export function createFileSystemDb(): DbService {
  				return tryAsync({
  					try: async () => {
  						const recordingsPath = await PATHS.DB.RECORDINGS();
@@ -6273,7 +9028,7 @@ index f1c95b1..6f75b44 100644
  
  						// Build a set of IDs to delete for fast lookup
  						const idsToDelete = new Set(recordings.map((r) => r.id));
-@@ -324,6 +346,71 @@ export function createFileSystemDb(): DbService {
+@@ -324,6 +315,71 @@ export function createFileSystemDb(): DbService {
  				});
  			},
  
@@ -6345,7 +9100,7 @@ index f1c95b1..6f75b44 100644
  			async cleanupExpired({ recordingRetentionStrategy, maxRecordingCount }) {
  				switch (recordingRetentionStrategy) {
  					case 'keep-forever': {
-@@ -386,9 +473,7 @@ export function createFileSystemDb(): DbService {
+@@ -386,9 +442,7 @@ export function createFileSystemDb(): DbService {
  						const audioFile = await findAudioFile(recordingsPath, recordingId);
  
  						if (!audioFile) {
@@ -6356,7 +9111,7 @@ index f1c95b1..6f75b44 100644
  						}
  
  						const audioPath = await join(recordingsPath, audioFile);
-@@ -1032,13 +1117,33 @@ export function createFileSystemDb(): DbService {
+@@ -1032,13 +1086,33 @@ export function createFileSystemDb(): DbService {
   * This is much faster than checking every possible extension.
   */
  async function findAudioFile(dir: string, id: string): Promise<string | null> {
@@ -6391,6 +9146,27 @@ index f1c95b1..6f75b44 100644
  /**
   * Rename/move a file atomically.
   * This is a wrapper around Tauri's fs plugin.
+diff --git a/apps/whispering/src/lib/services/isomorphic/db/models/recordings.ts b/apps/whispering/src/lib/services/isomorphic/db/models/recordings.ts
+index 91ff5cb..5e2ef11 100644
+--- a/apps/whispering/src/lib/services/isomorphic/db/models/recordings.ts
++++ b/apps/whispering/src/lib/services/isomorphic/db/models/recordings.ts
+@@ -1,3 +1,5 @@
++import type { AppContextTier } from '../../context/types';
++
+ /**
+  * Recording intermediate representation.
+  *
+@@ -31,6 +33,10 @@ export type Recording = {
+ 	 * 4. Marked as 'FAILED' if transcription fails
+ 	 */
+ 	transcriptionStatus: 'UNPROCESSED' | 'TRANSCRIBING' | 'DONE' | 'FAILED';
++	/** Optional Tier 1 foreground app metadata persisted in .md frontmatter. */
++	activeApp?: string;
++	appTier?: AppContextTier;
++	windowTitle?: string;
+ };
+ 
+ /**
 diff --git a/apps/whispering/src/lib/services/isomorphic/db/types.ts b/apps/whispering/src/lib/services/isomorphic/db/types.ts
 index a22ff55..725d57b 100644
 --- a/apps/whispering/src/lib/services/isomorphic/db/types.ts
@@ -6720,18 +9496,23 @@ index 801b28c..7d453df 100644
  					if (result.issues) {
  						throw new Error(
 diff --git a/apps/whispering/src/lib/services/isomorphic/index.ts b/apps/whispering/src/lib/services/isomorphic/index.ts
-index c2c210c..e90d830 100644
+index c2c210c..73dd297 100644
 --- a/apps/whispering/src/lib/services/isomorphic/index.ts
 +++ b/apps/whispering/src/lib/services/isomorphic/index.ts
-@@ -1,6 +1,7 @@
+@@ -1,6 +1,8 @@
  import { AnalyticsServiceLive } from './analytics';
  import * as completions from './completion';
++import { ContextServiceLive } from './context/service';
  import { DbServiceLive } from './db';
 +import { DictionaryServiceLive } from './dictionary';
  import { DownloadServiceLive } from './download';
  import { LocalShortcutManagerLive } from './local-shortcut-manager';
  import { NotificationServiceLive } from './notifications';
-@@ -20,6 +21,7 @@ export const services = {
+@@ -17,9 +19,11 @@ import * as transcriptions from './transcription';
+  */
+ export const services = {
+ 	analytics: AnalyticsServiceLive,
++	context: ContextServiceLive,
  	text: TextServiceLive,
  	completions,
  	db: DbServiceLive,
@@ -6797,6 +9578,47 @@ index 5d52945..237d74c 100644
  				description: 'Recording discarded successfully!',
  			});
  
+diff --git a/apps/whispering/src/lib/services/isomorphic/recorder/types.ts b/apps/whispering/src/lib/services/isomorphic/recorder/types.ts
+index 1dd797b..05ec44d 100644
+--- a/apps/whispering/src/lib/services/isomorphic/recorder/types.ts
++++ b/apps/whispering/src/lib/services/isomorphic/recorder/types.ts
+@@ -27,6 +27,18 @@ type BaseRecordingParams = {
+ 	recordingId: string;
+ };
+ 
++/**
++ * Optional local loopback live ASR streaming config passed to CPAL recorder on start.
++ */
++export type LiveStreamConfig = {
++	sessionId: string;
++	baseUrl: string;
++	model: string;
++	language?: string | null;
++	prompt?: string | null;
++	vocabulary?: string[] | null;
++};
++
+ /**
+  * CPAL (native Rust) recording parameters
+  */
+@@ -34,6 +46,7 @@ export type CpalRecordingParams = BaseRecordingParams & {
+ 	method: 'cpal';
+ 	outputFolder: string;
+ 	sampleRate: string;
++	liveConfig?: LiveStreamConfig;
+ };
+ 
+ /**
+@@ -103,4 +116,9 @@ export type RecorderService = {
+ 	cancelRecording(callbacks: {
+ 		sendStatus: UpdateStatusMessageFn;
+ 	}): Promise<Result<CancelRecordingResult, RecorderServiceError>>;
++
++	/**
++	 * Consume the live ASR session ID associated with the most recent `stopRecording` call, if any.
++	 */
++	consumeLastLiveSessionId?(): string | null;
+ };
 diff --git a/apps/whispering/src/lib/services/isomorphic/sound/desktop.ts b/apps/whispering/src/lib/services/isomorphic/sound/desktop.ts
 index 8bf0098..d5572e5 100644
 --- a/apps/whispering/src/lib/services/isomorphic/sound/desktop.ts
@@ -6885,6 +9707,126 @@ index ca59b83..f75f3eb 100644
  			return Ok(undefined);
  		},
  	};
+diff --git a/apps/whispering/src/lib/services/isomorphic/text/desktop.ts b/apps/whispering/src/lib/services/isomorphic/text/desktop.ts
+index dbacc03..9416ccb 100644
+--- a/apps/whispering/src/lib/services/isomorphic/text/desktop.ts
++++ b/apps/whispering/src/lib/services/isomorphic/text/desktop.ts
+@@ -2,7 +2,11 @@ import { invoke } from '@tauri-apps/api/core';
+ import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager';
+ import { extractErrorMessage } from 'wellcrafted/error';
+ import { tryAsync } from 'wellcrafted/result';
+-import type { TextService } from './types';
++import {
++	ensurePasteLateReadBridge,
++	type PasteOutcome,
++} from './paste-events';
++import type { PasteOptions, TextService } from './types';
+ import { TextServiceErr } from './types';
+ 
+ export function createTextServiceDesktop(): TextService {
+@@ -28,14 +32,24 @@ export function createTextServiceDesktop(): TextService {
+ 					}),
+ 			}),
+ 
+-		writeToCursor: async (text) =>
+-			tryAsync({
+-				try: () => invoke<void>('write_text', { text }),
++		writeToCursor: async (text, options?: PasteOptions) => {
++			ensurePasteLateReadBridge();
++			return tryAsync({
++				try: () =>
++					invoke<PasteOutcome>('paste_text', {
++						request: {
++							text,
++							restoreClipboard: options?.restoreClipboard ?? true,
++							restoreDelayMs: options?.restoreDelayMs ?? 250,
++							verifyDelivery: options?.verifyDelivery ?? true,
++						},
++					}),
+ 				catch: (error) =>
+ 					TextServiceErr({
+ 						message: `There was an error writing the text. Please try pasting manually with Cmd/Ctrl+V. ${extractErrorMessage(error)}`,
+ 					}),
+-			}),
++			});
++		},
+ 
+ 		simulateEnterKeystroke: () =>
+ 			tryAsync({
+diff --git a/apps/whispering/src/lib/services/isomorphic/text/extension.ts b/apps/whispering/src/lib/services/isomorphic/text/extension.ts
+index cca6c69..da023b7 100644
+--- a/apps/whispering/src/lib/services/isomorphic/text/extension.ts
++++ b/apps/whispering/src/lib/services/isomorphic/text/extension.ts
+@@ -30,7 +30,18 @@ export function createTextServiceExtension(): TextService {
+ 				try: async () => {
+ 					// Copy to clipboard and insert at cursor
+ 					await navigator.clipboard.writeText(text);
+-					return writeTextToCursor(text);
++					writeTextToCursor(text);
++					return {
++						sessionId: `ext-${Date.now()}`,
++						status: 'pasted_unverified' as const,
++						reason: 'platform_unverified' as const,
++						targetHwnd: null,
++						targetPid: null,
++						targetProcessName: null,
++						verdictMs: 0,
++						lateReadWatching: false,
++						timestampMs: Date.now(),
++					};
+ 				},
+ 				catch: (error) =>
+ 					TextServiceErr({
+diff --git a/apps/whispering/src/lib/services/isomorphic/text/types.ts b/apps/whispering/src/lib/services/isomorphic/text/types.ts
+index 4a75c8f..ec5f512 100644
+--- a/apps/whispering/src/lib/services/isomorphic/text/types.ts
++++ b/apps/whispering/src/lib/services/isomorphic/text/types.ts
+@@ -1,12 +1,19 @@
+ import { createTaggedError } from 'wellcrafted/error';
+ import type { Result } from 'wellcrafted/result';
+ import type { MaybePromise, WhisperingError } from '$lib/result';
++import type { PasteOutcome } from './paste-events';
+ 
+ const { TextServiceError, TextServiceErr } =
+ 	createTaggedError('TextServiceError');
+ type TextServiceError = ReturnType<typeof TextServiceError>;
+ export { TextServiceErr, TextServiceError };
+ 
++export type PasteOptions = {
++	restoreClipboard?: boolean;
++	restoreDelayMs?: number;
++	verifyDelivery?: boolean;
++};
++
+ export type TextService = {
+ 	/**
+ 	 * Reads text from the system clipboard.
+@@ -21,20 +28,14 @@ export type TextService = {
+ 	copyToClipboard: (text: string) => Promise<Result<void, TextServiceError>>;
+ 
+ 	/**
+-	 * Writes the provided text at the current cursor position.
+-	 * Uses the clipboard sandwich technique to preserve the user's existing clipboard content.
+-	 *
+-	 * This method:
+-	 * 1. Saves the current clipboard
+-	 * 2. Writes the text to clipboard
+-	 * 3. Simulates paste (Cmd+V on macOS, Ctrl+V elsewhere)
+-	 * 4. Restores the original clipboard
+-	 *
+-	 * @param text The text to write at the cursor position.
++	 * Writes the provided text at the current cursor position using verified delayed-render
++	 * clipboard delivery on Windows (with lossless multi-format clipboard restoration) and
++	 * returns the structured `PasteOutcome`.
+ 	 */
+ 	writeToCursor: (
+ 		text: string,
+-	) => MaybePromise<Result<void, TextServiceError | WhisperingError>>;
++		options?: PasteOptions,
++	) => MaybePromise<Result<PasteOutcome, TextServiceError | WhisperingError>>;
+ 
+ 	/**
+ 	 * Simulates pressing the Enter/Return key.
 diff --git a/apps/whispering/src/lib/services/isomorphic/transcription/cloud/deepgram.ts b/apps/whispering/src/lib/services/isomorphic/transcription/cloud/deepgram.ts
 index a9cca1b..adf2a15 100644
 --- a/apps/whispering/src/lib/services/isomorphic/transcription/cloud/deepgram.ts
@@ -7489,7 +10431,7 @@ index 6c95d72..aa7d93a 100644
  								action: {
  									type: 'more-details',
 diff --git a/apps/whispering/src/lib/services/isomorphic/transcription/self-hosted/speaches.ts b/apps/whispering/src/lib/services/isomorphic/transcription/self-hosted/speaches.ts
-index c50a2b3..8f70ffb 100644
+index c50a2b3..d721b37 100644
 --- a/apps/whispering/src/lib/services/isomorphic/transcription/self-hosted/speaches.ts
 +++ b/apps/whispering/src/lib/services/isomorphic/transcription/self-hosted/speaches.ts
 @@ -1,20 +1,132 @@
@@ -7629,15 +10571,16 @@ index c50a2b3..8f70ffb 100644
  		transcribe: async (
  			audioBlob: Blob,
  			options: {
-@@ -23,6 +135,7 @@ export function createSpeachesTranscriptionService({
+@@ -23,6 +135,8 @@ export function createSpeachesTranscriptionService({
  				outputLanguage: Settings['transcription.outputLanguage'];
  				modelId: string;
  				baseUrl: string;
 +				vocabulary?: string[];
++				liveSessionId?: string;
  			},
  		): Promise<Result<string, WhisperingError>> => {
  			const formData = new FormData();
-@@ -41,10 +154,17 @@ export function createSpeachesTranscriptionService({
+@@ -41,10 +155,21 @@ export function createSpeachesTranscriptionService({
  			if (options.prompt) formData.append('prompt', options.prompt);
  			if (options.temperature)
  				formData.append('temperature', options.temperature);
@@ -7646,6 +10589,10 @@ index c50a2b3..8f70ffb 100644
 +				.filter(Boolean);
 +			if (cleanedVocabulary && cleanedVocabulary.length > 0) {
 +				formData.append('vocabulary', JSON.stringify(cleanedVocabulary));
++			}
++			const liveSessionId = options.liveSessionId?.trim();
++			if (liveSessionId) {
++				formData.append('live_session', liveSessionId);
 +			}
  
 +			const baseUrl = options.baseUrl.trim().replace(/\/+$/, '');
@@ -7656,7 +10603,7 @@ index c50a2b3..8f70ffb 100644
  					body: formData,
  					schema: WhisperApiResponse,
  				});
-@@ -53,7 +173,7 @@ export function createSpeachesTranscriptionService({
+@@ -53,7 +178,7 @@ export function createSpeachesTranscriptionService({
  				switch (postError.name) {
  					case 'ConnectionError': {
  						return WhisperingErr({
@@ -7665,7 +10612,7 @@ index c50a2b3..8f70ffb 100644
  							description:
  								'Unable to connect to the transcription service. This could be a network issue or temporary service interruption. Please try again in a moment.',
  							action: { type: 'more-details', error: postError },
-@@ -68,7 +188,7 @@ export function createSpeachesTranscriptionService({
+@@ -68,7 +193,7 @@ export function createSpeachesTranscriptionService({
  
  						if (status === 401) {
  							return WhisperingErr({
@@ -7674,7 +10621,7 @@ index c50a2b3..8f70ffb 100644
  								description:
  									'Your API key appears to be invalid or expired. Please update your API key in settings to continue transcribing.',
  								action: {
-@@ -81,7 +201,7 @@ export function createSpeachesTranscriptionService({
+@@ -81,7 +206,7 @@ export function createSpeachesTranscriptionService({
  
  						if (status === 403) {
  							return WhisperingErr({
@@ -7683,7 +10630,7 @@ index c50a2b3..8f70ffb 100644
  								description:
  									"Your account doesn't have access to this feature. This may be due to plan limitations or account restrictions. Please check your account status.",
  								action: { type: 'more-details', error: postError },
-@@ -90,7 +210,7 @@ export function createSpeachesTranscriptionService({
+@@ -90,7 +215,7 @@ export function createSpeachesTranscriptionService({
  
  						if (status === 413) {
  							return WhisperingErr({
@@ -7692,7 +10639,7 @@ index c50a2b3..8f70ffb 100644
  								description:
  									'Your audio file exceeds the maximum size limit (typically 25MB). Try splitting it into smaller segments or reducing the audio quality.',
  								action: { type: 'more-details', error: postError },
-@@ -99,7 +219,7 @@ export function createSpeachesTranscriptionService({
+@@ -99,7 +224,7 @@ export function createSpeachesTranscriptionService({
  
  						if (status === 415) {
  							return WhisperingErr({
@@ -7701,7 +10648,7 @@ index c50a2b3..8f70ffb 100644
  								description:
  									"This audio format isn't supported. Please convert your file to MP3, WAV, M4A, or another common audio format.",
  								action: { type: 'more-details', error: postError },
-@@ -121,14 +241,14 @@ export function createSpeachesTranscriptionService({
+@@ -121,14 +246,14 @@ export function createSpeachesTranscriptionService({
  
  						if (status >= 500) {
  							return WhisperingErr({
@@ -7718,7 +10665,7 @@ index c50a2b3..8f70ffb 100644
  							description: `The request failed with error ${status}. This may be temporary - please try again. If the problem persists, please contact support.`,
  							action: { type: 'more-details', error: postError },
  						});
-@@ -136,7 +256,7 @@ export function createSpeachesTranscriptionService({
+@@ -136,7 +261,7 @@ export function createSpeachesTranscriptionService({
  
  					case 'ParseError':
  						return WhisperingErr({
@@ -7727,7 +10674,7 @@ index c50a2b3..8f70ffb 100644
  							description:
  								'Received an unexpected response from the transcription service. This is usually temporary - please try again.',
  							action: { type: 'more-details', error: postError },
-@@ -144,7 +264,7 @@ export function createSpeachesTranscriptionService({
+@@ -144,7 +269,7 @@ export function createSpeachesTranscriptionService({
  
  					default:
  						return WhisperingErr({
@@ -7736,7 +10683,7 @@ index c50a2b3..8f70ffb 100644
  							description:
  								'An unexpected error occurred during transcription. Please try again, and contact support if the issue continues.',
  							action: { type: 'more-details', error: postError },
-@@ -154,7 +274,7 @@ export function createSpeachesTranscriptionService({
+@@ -154,7 +279,7 @@ export function createSpeachesTranscriptionService({
  
  			if ('error' in whisperApiResponse) {
  				return WhisperingErr({
@@ -7745,7 +10692,7 @@ index c50a2b3..8f70ffb 100644
  					description: whisperApiResponse.error.message,
  				});
  			}
-@@ -168,8 +288,6 @@ export type SpeachesTranscriptionService = ReturnType<
+@@ -168,8 +293,6 @@ export type SpeachesTranscriptionService = ReturnType<
  	typeof createSpeachesTranscriptionService
  >;
  
@@ -7755,7 +10702,7 @@ index c50a2b3..8f70ffb 100644
  	createSpeachesTranscriptionService({
  		HttpService: HttpServiceLive,
 diff --git a/apps/whispering/src/lib/settings/settings.ts b/apps/whispering/src/lib/settings/settings.ts
-index 8e5dee1..2f59045 100644
+index 8e5dee1..a33f5d3 100644
 --- a/apps/whispering/src/lib/settings/settings.ts
 +++ b/apps/whispering/src/lib/settings/settings.ts
 @@ -37,6 +37,7 @@ import {
@@ -7788,12 +10735,19 @@ index 8e5dee1..2f59045 100644
  
  	'transcription.copyToClipboardOnSuccess': 'boolean = true',
  	'transcription.writeToCursorOnSuccess': 'boolean = true',
-@@ -99,7 +108,17 @@ export const Settings = type({
+@@ -99,7 +108,24 @@ export const Settings = type({
  	'transformation.copyToClipboardOnSuccess': 'boolean = true',
  	'transformation.writeToCursorOnSuccess': 'boolean = false',
  	'transformation.simulateEnterAfterOutput': 'boolean = false',
 +	'transformation.fallbackPasteRawOnError': 'boolean = true',
++	'transformation.outputGuardEnabled': 'boolean = true',
  
++	'paste.restoreClipboard': 'boolean = true',
++	'paste.restoreDelayMs': type('number')
++		.pipe((value) => Math.min(3000, Math.max(200, Math.round(value))))
++		.default(250),
++	'paste.verifyDelivery': 'boolean = true',
++
 +	'system.closeBehavior': type("'minimize-to-tray' | 'quit'").default(
 +		'minimize-to-tray',
 +	),
@@ -7806,7 +10760,7 @@ index 8e5dee1..2f59045 100644
  	'system.alwaysOnTop': type
  		.enumerated(...ALWAYS_ON_TOP_MODES)
  		.default('Never'),
-@@ -116,6 +135,7 @@ export const Settings = type({
+@@ -116,6 +142,7 @@ export const Settings = type({
  		.enumerated('keep-forever', 'limit-count')
  		.default('keep-forever'),
  	'database.maxRecordingCount': type('string.digits').default('100'),
@@ -7814,7 +10768,7 @@ index 8e5dee1..2f59045 100644
  
  	// Recording mode settings
  	'recording.mode': type.enumerated(...RECORDING_MODES).default('manual'),
-@@ -168,7 +188,7 @@ export const Settings = type({
+@@ -168,7 +195,7 @@ export const Settings = type({
  
  	'transcription.selectedTranscriptionService': type
  		.enumerated(...TRANSCRIPTION_SERVICE_IDS)
@@ -7823,7 +10777,7 @@ index 8e5dee1..2f59045 100644
  	// Shared settings in transcription
  	'transcription.outputLanguage': type
  		.enumerated(...SUPPORTED_LANGUAGES)
-@@ -197,10 +217,8 @@ export const Settings = type({
+@@ -197,16 +224,39 @@ export const Settings = type({
  	'transcription.mistral.model': type('string')
  		.pipe((val) => val as (string & {}) | MistralModel['name'])
  		.default('voxtral-mini-latest' satisfies MistralModel['name']),
@@ -7833,9 +10787,40 @@ index 8e5dee1..2f59045 100644
 -	),
 +	'transcription.speaches.baseUrl': "string = 'http://127.0.0.1:8178'",
 +	'transcription.speaches.modelId': type('string').default('qwen3-asr-1.7b'),
++	'transcription.speaches.liveEnabled': 'boolean = true',
++	'overlay.livePreview': 'boolean = true',
  	'transcription.whispercpp.modelPath': "string = ''",
  	'transcription.parakeet.modelPath': "string = ''",
  	'transcription.moonshine.modelPath': "string = ''",
+ 
+ 	'transformations.selectedTransformationId': 'string | null = null',
+ 
++	// Context awareness & privacy (Track 2)
++	'context.captureForegroundApp': 'boolean = true',
++	'context.persistMetadataInRecordings': 'boolean = true',
++	'context.persistWindowTitle': 'boolean = false',
++	'context.routing.mode': type("'auto' | 'manual'").default('auto'),
++	'context.routing.coding_terminal': 'string | null = null',
++	'context.routing.agent_chat': 'string | null = null',
++	'context.routing.chat_social': 'string | null = null',
++	'context.routing.note_writing': 'string | null = null',
++	'context.routing.browser_general': 'string | null = null',
++	'context.ocr.enabled': 'boolean = false',
++	'context.ocr.excludeProcessNames': "string = ''",
++	'context.uia.enabled': 'boolean = true',
++	'context.smartPunctuation.enabled': 'boolean = true',
++
++	// Adaptive polish (Track 2)
++	'polish.adaptiveEnabled': 'boolean = true',
++	'polish.skipLlmForShortClean': 'boolean = true',
++	'polish.punctuationStyle': type("'auto' | 'casual' | 'formal'").default(
++		'auto',
++	),
++	'polish.casualHalfWidthPunctuation': 'boolean = false',
++
+ 	'completion.openrouter.model': "string = 'mistralai/mixtral-8x7b'",
+ 	// Global default for custom endpoints. Can be overridden per-step in transformations.
+ 	// Most users have one local LLM server, so this saves re-entering the URL each time.
 diff --git a/apps/whispering/src/lib/stores/settings.svelte.ts b/apps/whispering/src/lib/stores/settings.svelte.ts
 index c87bf9c..141b510 100644
 --- a/apps/whispering/src/lib/stores/settings.svelte.ts
@@ -8725,7 +11710,7 @@ index cdf2c1a..c682771 100644
  							title: 'Settings reset',
  							description: 'All settings have been reset to defaults.',
 diff --git a/apps/whispering/src/routes/(app)/(config)/settings/+page.svelte b/apps/whispering/src/routes/(app)/(config)/settings/+page.svelte
-index 3e589b1..a55e194 100644
+index 3e589b1..e778d19 100644
 --- a/apps/whispering/src/routes/(app)/(config)/settings/+page.svelte
 +++ b/apps/whispering/src/routes/(app)/(config)/settings/+page.svelte
 @@ -1,15 +1,68 @@
@@ -8814,7 +11799,7 @@ index 3e589b1..a55e194 100644
  </script>
  
  <svelte:head>
-@@ -173,6 +236,23 @@
+@@ -173,10 +236,79 @@
  							Press Enter after pasting transformed text
  						</Field.Label>
  					</Field.Field>
@@ -8836,9 +11821,65 @@ index 3e589b1..a55e194 100644
 +						</Field.Label>
 +					</Field.Field>
  				{/if}
++
++				<Field.Field orientation="horizontal">
++					<Switch
++						id="transformation.outputGuardEnabled"
++						bind:checked={
++							() => settings.value['transformation.outputGuardEnabled'],
++							(v) => settings.updateKey('transformation.outputGuardEnabled', v)
++						}
++					/>
++					<Field.Label for="transformation.outputGuardEnabled">
++						Protect against collapsed or off-topic AI output
++					</Field.Label>
++				</Field.Field>
  			</Field.Group>
  		</Field.Set>
-@@ -223,6 +303,26 @@
+ 
++		{#if window.__TAURI_INTERNALS__ && (settings.value['transcription.writeToCursorOnSuccess'] || settings.value['transformation.writeToCursorOnSuccess'])}
++			<Field.Separator />
++
++			<Field.Set>
++				<Field.Legend variant="label">Paste reliability</Field.Legend>
++				<Field.Description>
++					Preserves your previous clipboard contents and detects when a target
++					window blocks automatic paste.
++				</Field.Description>
++				<Field.Group>
++					<Field.Field orientation="horizontal">
++						<Switch
++							id="paste.restoreClipboard"
++							bind:checked={
++								() => settings.value['paste.restoreClipboard'],
++								(v) => settings.updateKey('paste.restoreClipboard', v)
++							}
++						/>
++						<Field.Label for="paste.restoreClipboard">
++							Restore clipboard after pasting
++						</Field.Label>
++					</Field.Field>
++
++					<Field.Field orientation="horizontal">
++						<Switch
++							id="paste.verifyDelivery"
++							bind:checked={
++								() => settings.value['paste.verifyDelivery'],
++								(v) => settings.updateKey('paste.verifyDelivery', v)
++							}
++						/>
++						<Field.Label for="paste.verifyDelivery">
++							Verify paste delivery
++						</Field.Label>
++					</Field.Field>
++				</Field.Group>
++			</Field.Set>
++		{/if}
++
+ 		<Field.Separator />
+ 
+ 		<Field.Field>
+@@ -223,6 +355,26 @@
  			</Field.Field>
  		{/if}
  
@@ -8865,7 +11906,7 @@ index 3e589b1..a55e194 100644
  		{#if window.__TAURI_INTERNALS__}
  			<Field.Field orientation="horizontal">
  				<Field.Content>
-@@ -250,6 +350,80 @@
+@@ -250,6 +402,80 @@
  						disableAutostartMutation.isPending}
  				/>
  			</Field.Field>
@@ -8946,7 +11987,7 @@ index 3e589b1..a55e194 100644
  			<Field.Field>
  				<Field.Label for="always-on-top">Always On Top</Field.Label>
  				<Select.Root
-@@ -273,6 +447,66 @@
+@@ -273,6 +499,66 @@
  
  		<Field.Separator />
  
@@ -9013,7 +12054,7 @@ index 3e589b1..a55e194 100644
  		<Field.Set>
  			<Field.Legend variant="label">Navigation Layout</Field.Legend>
  			<Field.Description>Choose how you navigate the app.</Field.Description>
-@@ -298,5 +532,96 @@
+@@ -298,5 +584,96 @@
  				{/each}
  			</RadioGroup.Root>
  		</Field.Set>
@@ -9111,12 +12152,14 @@ index 3e589b1..a55e194 100644
  	</Field.Group>
  </Field.Set>
 diff --git a/apps/whispering/src/routes/(app)/(config)/settings/SidebarNav.svelte b/apps/whispering/src/routes/(app)/(config)/settings/SidebarNav.svelte
-index 7689e5c..252ade2 100644
+index 7689e5c..1f67f35 100644
 --- a/apps/whispering/src/routes/(app)/(config)/settings/SidebarNav.svelte
 +++ b/apps/whispering/src/routes/(app)/(config)/settings/SidebarNav.svelte
-@@ -10,10 +10,12 @@
+@@ -9,11 +9,14 @@
+ 		{ title: 'General', href: '/settings' },
  		{ title: 'Recording', href: '/settings/recording' },
  		{ title: 'Transcription', href: '/settings/transcription' },
++		{ title: 'Context & Polish', href: '/settings/context' },
  		{ title: 'API Keys', href: '/settings/api-keys' },
 -		{ title: 'Sound', href: '/settings/sound' },
 +		{ title: 'Sound & Notifications', href: '/settings/sound' },
@@ -10365,7 +13408,7 @@ index fc8e5d7..4188265 100644
  		</Field.Set>
  	</Field.Group>
 diff --git a/apps/whispering/src/routes/(app)/(config)/settings/transcription/+page.svelte b/apps/whispering/src/routes/(app)/(config)/settings/transcription/+page.svelte
-index 751eebe..6f3d0c2 100644
+index 751eebe..2122cf4 100644
 --- a/apps/whispering/src/routes/(app)/(config)/settings/transcription/+page.svelte
 +++ b/apps/whispering/src/routes/(app)/(config)/settings/transcription/+page.svelte
 @@ -22,6 +22,12 @@
@@ -10381,7 +13424,15 @@ index 751eebe..6f3d0c2 100644
  	import { settings } from '$lib/stores/settings.svelte';
  	import InfoIcon from '@lucide/svelte/icons/info';
  	import * as Alert from '@epicenter/ui/alert';
-@@ -47,6 +53,17 @@
+@@ -32,6 +38,7 @@
+ 	import { Input } from '@epicenter/ui/input';
+ 	import { Link } from '@epicenter/ui/link';
+ 	import * as Select from '@epicenter/ui/select';
++	import { Switch } from '@epicenter/ui/switch';
+ 	import { Textarea } from '@epicenter/ui/textarea';
+ 	import { hasNavigatorLocalTranscriptionIssue } from '$routes/(app)/_layout-utils/check-ffmpeg';
+ 
+@@ -47,6 +54,17 @@
  		],
  	);
  
@@ -10399,7 +13450,7 @@ index 751eebe..6f3d0c2 100644
  	// Model options arrays
  	const openaiModelItems = OPENAI_TRANSCRIPTION_MODELS.map((model) => ({
  		value: model.name,
-@@ -429,7 +446,7 @@
+@@ -429,7 +447,7 @@
  				<Field.Label for="speaches-model-id">Model ID</Field.Label>
  				<Input
  					id="speaches-model-id"
@@ -10408,7 +13459,7 @@ index 751eebe..6f3d0c2 100644
  					autocomplete="off"
  					bind:value={
  						() => settings.value['transcription.speaches.modelId'],
-@@ -437,16 +454,44 @@
+@@ -437,19 +455,102 @@
  							settings.updateKey('transcription.speaches.modelId', value)
  					}
  				/>
@@ -10455,6 +13506,64 @@ index 751eebe..6f3d0c2 100644
  					</CopyButton>
  				</Field.Description>
  			</Field.Field>
++
++			{#if isDesktop && isLocalSpeachesUrl(settings.value['transcription.speaches.baseUrl'])}
++				<div class="space-y-3 rounded-lg border border-border/60 p-4">
++					<Field.Field orientation="horizontal">
++						<Switch
++							id="speaches-live-enabled"
++							bind:checked={
++								() => settings.value['transcription.speaches.liveEnabled'],
++								(v) =>
++									settings.updateKey('transcription.speaches.liveEnabled', v)
++							}
++						/>
++						<div class="space-y-0.5">
++							<Field.Label for="speaches-live-enabled">
++								Pause-based live recognition
++							</Field.Label>
++							<Field.Description>
++								Recognizes completed phrases locally during natural pauses so stopping long recordings finishes almost instantly.
++							</Field.Description>
++						</div>
++					</Field.Field>
++
++					{#if settings.value['transcription.speaches.liveEnabled']}
++						<Field.Field orientation="horizontal">
++							<Switch
++								id="overlay-live-preview"
++								bind:checked={
++									() => settings.value['overlay.livePreview'],
++									(v) => settings.updateKey('overlay.livePreview', v)
++								}
++							/>
++							<div class="space-y-0.5">
++								<Field.Label for="overlay-live-preview">
++									Show live preview on floating capsule
++								</Field.Label>
++								<Field.Description>
++									Displays the latest recognized text above the recording capsule without stealing focus.
++								</Field.Description>
++							</div>
++						</Field.Field>
++
++						{#if desktopRpc.asr.status?.state === 'running' && desktopRpc.asr.status.liveWsSupported === false}
++							<Alert.Root class="border-amber-500/30 bg-amber-500/5">
++								<InfoIcon class="size-4 text-amber-600 dark:text-amber-400" />
++								<Alert.Title class="text-sm">
++									Local ASR environment missing WebSocket support
++								</Alert.Title>
++								<Alert.Description class="text-xs">
++									Install <code>websockets&gt;=13.0</code> in your local <code>asr-venv</code> to enable live streaming (batch transcription still works automatically).
++								</Alert.Description>
++							</Alert.Root>
++						{/if}
++					{/if}
++				</div>
++			{/if}
+ 		{:else if settings.value['transcription.selectedTranscriptionService'] === 'whispercpp'}
+ 			<div class="space-y-4">
+ 				<!-- Whisper Model Selector Component -->
 diff --git a/apps/whispering/src/routes/(app)/(config)/transformations/+page.svelte b/apps/whispering/src/routes/(app)/(config)/transformations/+page.svelte
 index 6397caa..8c87098 100644
 --- a/apps/whispering/src/routes/(app)/(config)/transformations/+page.svelte
@@ -11537,10 +14646,10 @@ index b056c22..2394389 100644
 +	{/if}
  </div>
 diff --git a/apps/whispering/src/routes/(app)/_components/AppLayout.svelte b/apps/whispering/src/routes/(app)/_components/AppLayout.svelte
-index 510e33b..a0cbf0e 100644
+index 510e33b..428629c 100644
 --- a/apps/whispering/src/routes/(app)/_components/AppLayout.svelte
 +++ b/apps/whispering/src/routes/(app)/_components/AppLayout.svelte
-@@ -1,18 +1,23 @@
+@@ -1,18 +1,25 @@
  <script lang="ts">
 -	import * as Dialog from '@epicenter/ui/dialog';
 +	import { mode } from 'mode-watcher';
@@ -11558,6 +14667,8 @@ index 510e33b..a0cbf0e 100644
 -	import { rpc } from '$lib/query';
 +	import { desktopRpc, rpc } from '$lib/query';
 +	import { setDictionaryIdle } from '$lib/query/isomorphic/dictionary';
++	import { initLexiconBridge } from '$lib/services/desktop/lexicon-bridge';
++	import QuickCorrectDialog from '$routes/(app)/(config)/dictionary/QuickCorrectDialog.svelte';
 +	import { initOverlayListeners } from '$lib/overlay/overlayWindow.tauri';
  	import { vadRecorder } from '$lib/stores/vad-recorder.svelte';
 +	import { getVersion } from '@tauri-apps/api/app';
@@ -11567,7 +14678,7 @@ index 510e33b..a0cbf0e 100644
  	import { syncWindowAlwaysOnTopWithRecorderState } from '../_layout-utils/alwaysOnTop.svelte';
  	import {
  		checkCompressionRecommendation,
-@@ -21,7 +26,6 @@
+@@ -21,7 +28,6 @@
  	import { checkForUpdates } from '../_layout-utils/check-for-updates';
  	import { checkIndexedDBMigration } from '../_layout-utils/check-indexeddb-migration';
  	import {
@@ -11575,16 +14686,23 @@ index 510e33b..a0cbf0e 100644
  		resetLocalShortcutsToDefaultIfDuplicates,
  		syncGlobalShortcutsWithSettings,
  		syncLocalShortcutsWithSettings,
-@@ -39,6 +43,8 @@
+@@ -39,6 +45,9 @@
  
  	let cleanupAccessibilityPermission: (() => void) | undefined;
  	let cleanupMicrophonePermission: (() => void) | undefined;
 +	let cleanupOverlayListeners: (() => void) | undefined;
++	let cleanupLexiconBridge: (() => void) | undefined;
 +	let startupUpdateTimer: ReturnType<typeof setTimeout> | undefined;
  
  	onMount(() => {
  		// Sync operations - run immediately, these are fast
-@@ -52,16 +58,32 @@
+@@ -49,19 +58,38 @@
+ 		registerOnboarding();
+ 		cleanupAccessibilityPermission = registerAccessibilityPermission();
+ 		cleanupMicrophonePermission = registerMicrophonePermission();
++		void initLexiconBridge().then((fn) => {
++			cleanupLexiconBridge = fn;
++		});
  
  		if (window.__TAURI_INTERNALS__) {
  			syncGlobalShortcutsWithSettings();
@@ -11619,11 +14737,12 @@ index 510e33b..a0cbf0e 100644
  		} else {
  			// Browser extension context - notify that the Whispering tab is ready
  			// extension.notifyWhisperingTabReady(undefined);
-@@ -71,11 +93,28 @@
+@@ -71,11 +99,29 @@
  	onDestroy(() => {
  		cleanupAccessibilityPermission?.();
  		cleanupMicrophonePermission?.();
 +		cleanupOverlayListeners?.();
++		cleanupLexiconBridge?.();
 +		if (startupUpdateTimer) clearTimeout(startupUpdateTimer);
  	});
  
@@ -11649,7 +14768,7 @@ index 510e33b..a0cbf0e 100644
  	}
  
  	$effect(() => {
-@@ -88,29 +127,43 @@
+@@ -88,30 +134,45 @@
  		});
  	});
  
@@ -11710,6 +14829,8 @@ index 510e33b..a0cbf0e 100644
  <ConfirmationDialog />
  <MoreDetailsDialog />
  <NotificationLog />
+ <UpdateDialog />
++<QuickCorrectDialog />
 diff --git a/apps/whispering/src/routes/(app)/_components/VerticalNav.svelte b/apps/whispering/src/routes/(app)/_components/VerticalNav.svelte
 index b64f292..4be9643 100644
 --- a/apps/whispering/src/routes/(app)/_components/VerticalNav.svelte

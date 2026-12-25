@@ -135,7 +135,7 @@ if (Test-Path $patchPath) {
 $asrSrcDir = Join-Path $repoRoot "asr_server"
 $asrStageDir = Join-Path $appDir "src-tauri\resources\asr_server"
 New-Item -ItemType Directory -Force -Path $asrStageDir | Out-Null
-foreach ($asset in @("server.py", "models.json")) {
+foreach ($asset in @("server.py", "live_asr.py", "models.json")) {
     $srcAsset = Join-Path $asrSrcDir $asset
     if (-not (Test-Path $srcAsset)) {
         throw "Required bundled ASR resource not found at $srcAsset"
@@ -205,4 +205,11 @@ if ((Test-Path $destExe) -and -not (Test-Path $backupExe)) {
     Copy-Item $destExe $backupExe
 }
 Copy-Item -Force $builtExe $destExe
+$installAsrDir = Join-Path $InstallDir "asr_server"
+if (Test-Path -LiteralPath $installAsrDir) {
+    foreach ($asset in @("server.py", "live_asr.py", "models.json")) {
+        Copy-Item -Force (Join-Path $asrSrcDir $asset) (Join-Path $installAsrDir $asset)
+    }
+    Write-Host "Synced local asr_server/{server.py,live_asr.py,models.json} to $installAsrDir"
+}
 Write-Host "Installed custom Whispering to $destExe (original backup at $backupExe)"

@@ -338,6 +338,71 @@ class LiveSessionTests(unittest.TestCase):
         self.assertEqual(res.pieces, 2)
         self.assertTrue(res.tail_reused)
 
+    def test_speechless_trailing_silence_after_commit_is_not_decoded(self) -> None:
+        calls: list[tuple[int, bool]] = []
+
+        def submit(pcm_bytes: bytes, final: bool) -> Future:
+            calls.append((len(pcm_bytes), final))
+            fut: Future = Future()
+            fut.set_result((f"段{len(calls)}。", 10.0))
+            return fut
+
+        # Commit piece 1 at ~13.3s via speech resumption, then only brief sub-threshold blip
+        # (2 frames = 40ms < 5 frames NEW_SPEECH_FRAMES) + 1.8s silence after piece 1 commit.
+        audio = np.concatenate([
+            _noise(0.3, rms=0.0003),
+            _tone(12.6, amp=0.12),
+            _noise(0.65, rms=0.0003),
+            _tone(0.16, amp=0.12),  # triggers resumption & commits piece 1
+            _noise(1.2, rms=0.0003),
+        ])
+        raw = audio.astype("<f4").tobytes()
+        session = live_asr.LiveSession(submit)
+        # Feed up to resumption (commits piece 1), then manually advance only pure silence
+        # after forcing a commit boundary with zero speech after it.
+        piece1_only = np.concatenate([
+            _noise(0.3, rms=0.0003),
+            _tone(12.6, amp=0.12),
+            _noise(0.65, rms=0.0003),
+        ])
+        p1_bytes = piece1_only.astype("<f4").tobytes()
+        for off in range(0, len(p1_bytes), 6400):
+            session.feed(p1_bytes[off : off + 6400])
+        self.assertEqual(len(calls), 1)
+
+        # Simulate piece 1 already committed at end of p1_bytes, followed by 1.5s room noise only.
+        with session._lock:
+            assert session._tail is not None
+            session._tail.pause = 0.65
+            session._pieces.append(session._tail)
+            session._tail = None
+            session._in_pause = True
+            session._pause_end = session._detector.position
+
+        trailing_noise = _noise(1.5, rms=0.0003).astype("<f4").tobytes()
+        for off in range(0, len(trailing_noise), 6400):
+            session.feed(trailing_noise[off : off + 6400])
+        # _start_job MUST NOT decode the speech-less trailing noise after committed piece 1.
+        self.assertEqual(len(calls), 1)
+
+        # Even with force_redecode_tail=True, finalize MUST skip decoding the speech-less tail.
+        tail_calls: list[int] = []
+
+        def tail_submit(pcm_bytes: bytes, final: bool) -> Future:
+            del final
+            tail_calls.append(len(pcm_bytes))
+            fut: Future = Future()
+            fut.set_result(("Agent LLM 热词库 logo QQ", 5.0))
+            return fut
+
+        res = session.finalize(p1_bytes + trailing_noise, force_redecode_tail=True, tail_submit=tail_submit)
+        self.assertIsNotNone(res)
+        assert res is not None
+        self.assertTrue(res.tail_reused)
+        self.assertEqual(res.pieces, 1)
+        self.assertEqual(res.text, "段1。")
+        self.assertEqual(len(tail_calls), 0)
+
 
 class _RecordingFakeModel:
     def __init__(self, path: str, on_run=None) -> None:
@@ -367,7 +432,7 @@ class _RecordingFakeModel:
                     text = model._on_run(pcm, kwargs)
                 else:
                     vocab = kwargs.get("vocabulary") or []
-                    text = f"词:{','.join(vocab)}" if vocab else f"字{len(model.calls)}。"
+                    text = f"测试一下这个功能里的 {', '.join(vocab)} 效果。" if vocab else f"字{len(model.calls)}。"
 
                 class _Res:
                     def __init__(self, t: str) -> None:
@@ -835,6 +900,50 @@ class LiveServerIntegrationTests(unittest.TestCase):
             finally:
                 uvi.should_exit = True
                 srv_thread.join(timeout=5.0)
+
+    def test_vocab_echo_guard_suppresses_hallucination_and_preserves_real_speech(self) -> None:
+        vocab5 = ["Agent", "LLM", "热词库", "logo", "QQ"]
+        pcm = _tone(0.8, amp=0.12)
+
+        scenarios = [
+            # 1) Pure noise echoing 5-term vocabulary verbatim; bare re-run returns '嗯。' -> suppressed
+            ("echo_5_terms", vocab5, "Agent LLM 热词库 logo QQ", "嗯。", "", 2),
+            # 2) Pure noise echoing 1-term vocabulary; bare re-run returns '' -> suppressed
+            ("echo_1_term", ["热词库"], "热词库。", "", "", 2),
+            # 3) Real speech legitimately saying a hotword; bare re-run hears homophone -> preserved
+            ("real_hotword_spoken", ["热词库"], "热词库。", "热池库。", "热词库。", 2),
+            # 4) Speech with leaked vocab suffix; bare re-run returns clean sentence -> suffix stripped
+            ("suffix_leak", vocab5, "今天测试一下 Agent LLM 热词库 logo QQ", "今天测试一下。", "今天测试一下。", 2),
+            # 5) Normal speech not echoing vocabulary -> ZERO extra bare inference calls
+            ("normal_speech", vocab5, "测试一下今天的天气怎么样。", "UNUSED", "测试一下今天的天气怎么样。", 1),
+        ]
+
+        for name, vocab, with_vocab_out, bare_out, expected, expected_calls in scenarios:
+            with self.subTest(scenario=name):
+                seen_calls: list[dict[str, object]] = []
+
+                def on_run(_pcm: np.ndarray, kwargs: dict[str, object], wv=with_vocab_out, bo=bare_out) -> str:
+                    seen_calls.append(dict(kwargs))
+                    return wv if kwargs.get("vocabulary") else bo
+
+                mgr = server.ModelManager(idle_unload_seconds=300)
+                with (
+                    mock.patch.object(server, "MODEL_DIR", self.model_dir),
+                    mock.patch.object(
+                        server.transcribe_cpp,
+                        "Model",
+                        side_effect=lambda p, backend="auto", fn=on_run: _RecordingFakeModel(p, fn),
+                    ),
+                    mock.patch.object(server.transcribe_cpp, "backends", return_value=["FakeCUDA"]),
+                ):
+                    try:
+                        text, _ms, _lang, _retried = mgr.transcribe(
+                            self.model_a, pcm, "zh", None, vocab
+                        )
+                        self.assertEqual(text, expected)
+                        self.assertEqual(len(seen_calls), expected_calls)
+                    finally:
+                        mgr.stop()
 
 
 if __name__ == "__main__":

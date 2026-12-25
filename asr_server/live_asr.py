@@ -359,6 +359,10 @@ class LiveSession:
         end = self._pause_end
         if end <= start:
             return
+        # Never submit a speech-less trailing slice after a committed piece (prevents LLM-ASR
+        # vocabulary prompt hallucinations on room noise/breaths between commits).
+        if start > 0 and not self._detector.spoke_since(start):
+            return
         if not self._tail_dirty and self._tail is not None and self._tail.end == end:
             return
         job = _Job(start, end)
@@ -489,14 +493,21 @@ class LiveSession:
             if tail is None and start == 0:
                 self._pcm.clear()
                 return None  # Nothing committed or reusable -> fall back to full WAV path cleanly.
-            covered = tail.end if tail is not None else start
-            reused = (
-                (not self._tail_dirty)
-                and (not force_redecode_tail)
-                and self._detector.is_clear
-                and (not self._detector.spoke_since(covered))
-            )
-            tail_bytes = b"" if reused else bytes(wav_mv[start * SAMPLE_BYTES :])
+            # If no sustained speech occurred after the last committed piece, skip decoding
+            # the trailing silence/room-noise tail altogether (even when force_redecode_tail=True).
+            if start > 0 and not self._detector.spoke_since(start):
+                reused = True
+                tail = None
+                tail_bytes = b""
+            else:
+                covered = tail.end if tail is not None else start
+                reused = (
+                    (not self._tail_dirty)
+                    and (not force_redecode_tail)
+                    and self._detector.is_clear
+                    and (not self._detector.spoke_since(covered))
+                )
+                tail_bytes = b"" if reused else bytes(wav_mv[start * SAMPLE_BYTES :])
             self._pcm.clear()
 
         if not reused:

@@ -186,6 +186,66 @@ def _count_disallowed_chars(text: str) -> int:
     return len(_DISALLOWED_SCRIPT_RE.findall(text))
 
 
+_STRIP_PUNCT_SPACE_RE = re.compile(
+    r"[\s，。！？,.!?;；：:、~～·…\-—_()（）\[\]【】\"'“”‘’`]+"
+)
+_NON_SPEECH_HALLUCINATIONS = frozenset({
+    "嗯", "嗯嗯", "啊", "啊啊", "哦", "哦哦", "噢", "呃", "额", "唔", "哼", "嘿", "哈", "喂",
+    "um", "uh", "hmm", "hm", "ah", "oh", "mm", "mhm",
+})
+
+
+def _compact_for_echo(text: str) -> str:
+    return _STRIP_PUNCT_SPACE_RE.sub("", (text or "").strip()).lower()
+
+
+def _is_non_speech_hallucination(text: str) -> bool:
+    core = _compact_for_echo(text)
+    if not core:
+        return True
+    if core in _NON_SPEECH_HALLUCINATIONS:
+        return True
+    return len(set(core)) == 1 and core[0] in {"嗯", "啊", "哦", "呃", "额", "唔"}
+
+
+def _looks_like_hint_echo(text: str, vocabulary: list[str], prompt: str) -> bool:
+    """Detect when a decoder-only ASR (e.g. Qwen3-ASR) echoes its vocabulary/context prompt."""
+    core = _compact_for_echo(text)
+    if not core:
+        return False
+
+    if vocabulary:
+        vocab_cores = [c for c in (_compact_for_echo(t) for t in vocabulary) if c]
+        if vocab_cores:
+            # 1) Exact match or >=3 consecutive vocabulary terms appearing verbatim in order
+            #    (catches full list echoes like "Agent LLM 热词库 logo QQ" and suffix leaks).
+            if len(vocab_cores) >= 2:
+                if core == "".join(vocab_cores):
+                    return True
+                if len(vocab_cores) >= 3:
+                    for i in range(len(vocab_cores) - 2):
+                        run3 = "".join(vocab_cores[i : i + 3])
+                        if len(run3) >= 4 and run3 in core:
+                            return True
+            # 2) Coverage check: >=80% of non-punct output chars are composed strictly of
+            #    vocabulary terms (catches 1-term "热词库。" and subset/re-delimited echoes).
+            remaining = core
+            matched_chars = 0
+            for vc in sorted(set(vocab_cores), key=len, reverse=True):
+                while vc in remaining:
+                    remaining = remaining.replace(vc, "\x00", 1)
+                    matched_chars += len(vc)
+            if matched_chars > 0 and (matched_chars / len(core)) >= 0.8:
+                return True
+
+    if prompt:
+        p_core = _compact_for_echo(prompt)
+        if len(p_core) >= 8 and (core == p_core or (len(core) >= 8 and core in p_core)):
+            return True
+
+    return False
+
+
 def _measure_pcm(pcm: np.ndarray) -> tuple[float, float, float]:
     if len(pcm) == 0:
         return 0.0, 0.0, 0.0
@@ -1038,8 +1098,11 @@ class ModelManager:
             if supported_langs is None and "cohere" in model_path.name.lower():
                 supported_langs = COHERE_V2_LANGUAGES
 
-            def _run_once(lang_code: str) -> tuple[str, float, str]:
+            def _run_once(lang_code: str, *, include_hints: bool = True) -> tuple[str, float, str]:
                 kwargs = dict(base_kwargs)
+                if not include_hints:
+                    kwargs.pop("vocabulary", None)
+                    kwargs.pop("prompt", None)
                 used = "auto"
                 if lang_code and lang_code != "auto":
                     if supported_langs is None or lang_code in supported_langs:
@@ -1060,7 +1123,7 @@ class ModelManager:
             text, elapsed_ms, used_lang = _run_once(eff_lang)
             guard_retried = False
 
-            # Guardrail: when targeting ZH/EN (not an explicit third language like ko/ja/de),
+            # Guardrail 1: when targeting ZH/EN (not an explicit third language like ko/ja/de),
             # if disallowed scripts leak into output, re-run locked to FALLBACK_LANGUAGE (zh).
             explicit_other = bool(req_lang and req_lang not in {"auto", "zh", "en"})
             if LANGUAGE_GUARD and not explicit_other and text:
@@ -1087,6 +1150,36 @@ class ModelManager:
                             used_lang,
                             bad_count,
                         )
+
+            # Guardrail 2: Qwen3-ASR echoes its `vocabulary` / `prompt` verbatim on non-speech
+            # noise/breath slices. Only when output looks like a hint echo, verify via a single
+            # hint-free pass: drop if bare output is empty/filler ('嗯。'), or strip leaked suffix.
+            has_hints = ("vocabulary" in base_kwargs) or ("prompt" in base_kwargs)
+            if has_hints and text and _looks_like_hint_echo(text, clean_vocab, clean_prompt):
+                bare_text, bare_ms, _bare_lang = _run_once(used_lang, include_hints=False)
+                elapsed_ms += bare_ms
+                if _is_non_speech_hallucination(bare_text):
+                    log.warning(
+                        "Suppressed ASR vocabulary/prompt echo (%d chars; bare=%r)",
+                        len(text),
+                        bare_text,
+                    )
+                    text = ""
+                else:
+                    orig_len = len(_compact_for_echo(text))
+                    bare_len = len(_compact_for_echo(bare_text))
+                    if (
+                        not _looks_like_hint_echo(bare_text, clean_vocab, clean_prompt)
+                        and bare_len > 0
+                        and orig_len >= bare_len + 4
+                        and bare_len < orig_len * 0.75
+                    ):
+                        log.warning(
+                            "Stripped ASR vocabulary/prompt suffix leak (%d -> %d chars)",
+                            len(text),
+                            len(bare_text),
+                        )
+                        text = bare_text
 
             with self._meta_lock:
                 self._last_used = time.monotonic()

@@ -2370,14 +2370,17 @@ index 4da62a1..cab69af 100644
  		],
  		"security": {
 diff --git a/apps/whispering/src/app.html b/apps/whispering/src/app.html
-index eb4e0d4..0a507ef 100644
+index eb4e0d4..6ec3ab3 100644
 --- a/apps/whispering/src/app.html
 +++ b/apps/whispering/src/app.html
-@@ -14,7 +14,18 @@
+@@ -14,7 +14,22 @@
  			document.documentElement.classList.toggle('dark', !isLight);
  			document.documentElement.style.colorScheme = isLight ? 'light' : 'dark';
  			localStorage.setItem('mode-watcher-mode', mode);
-+			if (location.pathname === '/overlay') {
++			if (
++				location.pathname === '/overlay' ||
++				location.pathname.startsWith('/overlay/')
++			) {
 +				document.documentElement.classList.add('overlay-mode');
 +				document.documentElement.style.background = 'transparent';
 +			}
@@ -2386,6 +2389,7 @@ index eb4e0d4..0a507ef 100644
 +			html.overlay-mode,
 +			html.overlay-mode body {
 +				background: transparent !important;
++				background-color: transparent !important;
 +				overflow: hidden !important;
 +			}
 +		</style>
@@ -15281,7 +15285,7 @@ index 1735076..93e5863 100644
 +	};
  }
 diff --git a/apps/whispering/src/routes/+layout.svelte b/apps/whispering/src/routes/+layout.svelte
-index 22ecb7d..2ec2132 100644
+index 22ecb7d..7a9ab53 100644
 --- a/apps/whispering/src/routes/+layout.svelte
 +++ b/apps/whispering/src/routes/+layout.svelte
 @@ -1,6 +1,8 @@
@@ -15293,12 +15297,14 @@ index 22ecb7d..2ec2132 100644
  	import { QueryClientProvider } from '@tanstack/svelte-query';
  	import { SvelteQueryDevtools } from '@tanstack/svelte-query-devtools';
  	import { ModeWatcher, mode } from 'mode-watcher';
-@@ -10,6 +12,15 @@
+@@ -10,6 +12,17 @@
  
  	let { children } = $props();
  
 +	const isOverlay =
-+		typeof window !== 'undefined' && window.location.pathname === '/overlay';
++		typeof window !== 'undefined' &&
++		(window.location.pathname === '/overlay' ||
++			window.location.pathname.startsWith('/overlay/'));
 +
 +	onMount(() => {
 +		if (!isOverlay) {
@@ -15309,7 +15315,7 @@ index 22ecb7d..2ec2132 100644
  	const TOASTER_SETTINGS = {
  		position: 'bottom-right',
  		richColors: true,
-@@ -42,20 +53,24 @@
+@@ -42,20 +55,24 @@
  	<title>Whispering</title>
  </svelte:head>
  

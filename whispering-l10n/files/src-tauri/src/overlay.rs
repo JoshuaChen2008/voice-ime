@@ -1,7 +1,6 @@
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::Mutex;
-use tauri::window::Color;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 pub const OVERLAY_LABEL: &str = "overlay";
@@ -64,8 +63,6 @@ pub fn ensure_overlay_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     let window = builder
         .build()
         .map_err(|e| format!("Failed to build overlay window: {}", e))?;
-
-    let _ = window.set_background_color(Some(Color(0, 0, 0, 0)));
 
     #[cfg(not(target_os = "windows"))]
     let _ = window.set_ignore_cursor_events(true);
@@ -340,12 +337,56 @@ fn capture_external_foreground(overlay: &WebviewWindow) {
 }
 
 #[cfg(target_os = "windows")]
+fn compute_win32_ex_style(current: isize, interactive: bool) -> isize {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        WS_EX_TRANSPARENT,
+    };
+
+    let always_on = (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST) as isize;
+    let always_off = WS_EX_APPWINDOW as isize;
+    let click_through = (WS_EX_TRANSPARENT | WS_EX_LAYERED) as isize;
+    let mut desired = (current | always_on) & !always_off;
+    if interactive {
+        desired &= !click_through;
+    } else {
+        desired |= click_through;
+    }
+    desired
+}
+
+#[cfg(target_os = "windows")]
+unsafe fn apply_dwm_transparency(hwnd: windows_sys::Win32::Foundation::HWND) {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DwmEnableBlurBehindWindow, DWM_BB_BLURREGION, DWM_BB_ENABLE, DWM_BLURBEHIND,
+    };
+    use windows_sys::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject};
+
+    // Re-enable DWM per-pixel alpha compositing with an empty blur region
+    // (no blur, full client alpha transparency). `tao` only applies this once
+    // at window creation, so DWM restarts (`dwm.exe` reset, display/GPU mode
+    // switches, fullscreen transitions) or WS_EX_LAYERED toggles can drop it
+    // and cause DWM to render the GDI redirection bitmap as solid `#000000`.
+    let rgn = CreateRectRgn(0, 0, -1, -1);
+    if !rgn.is_null() {
+        let bb = DWM_BLURBEHIND {
+            dwFlags: DWM_BB_ENABLE | DWM_BB_BLURREGION,
+            fEnable: 1,
+            hRgnBlur: rgn,
+            fTransitionOnMaximized: 0,
+        };
+        let _ = DwmEnableBlurBehindWindow(hwnd, &bb);
+        let _ = DeleteObject(rgn as _);
+    }
+}
+
+#[cfg(target_os = "windows")]
 fn apply_win32_style(window: &WebviewWindow, interactive: bool) {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED,
-        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_APPWINDOW, WS_EX_LAYERED,
-        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+        GetWindowLongPtrW, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
+        GWL_EXSTYLE, LWA_ALPHA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_NOZORDER,
     };
 
     let Ok(win_hwnd) = window.hwnd() else {
@@ -354,17 +395,18 @@ fn apply_win32_style(window: &WebviewWindow, interactive: bool) {
     let hwnd = win_hwnd.0 as HWND;
     unsafe {
         let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        let always_on = (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST) as isize;
-        let always_off = WS_EX_APPWINDOW as isize;
-        let click_through = (WS_EX_TRANSPARENT | WS_EX_LAYERED) as isize;
-        let mut desired = (ex_style | always_on) & !always_off;
-        if interactive {
-            desired &= !click_through;
-        } else {
-            desired |= click_through;
-        }
-        if desired != ex_style {
+        let desired = compute_win32_ex_style(ex_style, interactive);
+        let style_changed = desired != ex_style;
+        if style_changed {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired);
+        }
+        if !interactive {
+            // Ensure layered opacity is initialized to 255 whenever WS_EX_LAYERED
+            // is enabled (including while hidden) so WebView2's DirectComposition
+            // surface always composites at full opacity alongside DWM alpha.
+            let _ = SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+        }
+        if style_changed {
             SetWindowPos(
                 hwnd,
                 std::ptr::null_mut(),
@@ -375,6 +417,7 @@ fn apply_win32_style(window: &WebviewWindow, interactive: bool) {
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
             );
         }
+        apply_dwm_transparency(hwnd);
     }
 }
 
@@ -463,6 +506,7 @@ fn resize_overlay_win32(app: &AppHandle, window: &WebviewWindow, expanded: bool)
                 h,
                 SWP_NOACTIVATE | SWP_NOOWNERZORDER,
             );
+            apply_dwm_transparency(hwnd);
         }
     }
 }
@@ -480,6 +524,7 @@ fn position_and_show_win32(app: &AppHandle, window: &WebviewWindow, expanded: bo
     let hwnd = win_hwnd.0 as HWND;
 
     unsafe {
+        apply_dwm_transparency(hwnd);
         if let Some((x, y, w, h)) = compute_overlay_rect_win32(app, window, hwnd, expanded) {
             SetWindowPos(
                 hwnd,
@@ -504,5 +549,44 @@ fn hide_win32(window: &WebviewWindow) {
         unsafe {
             ShowWindow(win_hwnd.0 as HWND, SW_HIDE);
         }
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use super::compute_win32_ex_style;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE,
+    };
+
+    #[test]
+    fn non_interactive_enables_click_through_and_drops_appwindow() {
+        let initial = (WS_EX_APPWINDOW | WS_EX_WINDOWEDGE) as isize;
+        let result = compute_win32_ex_style(initial, false);
+        assert_ne!(result & WS_EX_NOACTIVATE as isize, 0);
+        assert_ne!(result & WS_EX_TOOLWINDOW as isize, 0);
+        assert_ne!(result & WS_EX_TOPMOST as isize, 0);
+        assert_ne!(result & WS_EX_LAYERED as isize, 0);
+        assert_ne!(result & WS_EX_TRANSPARENT as isize, 0);
+        assert_ne!(result & WS_EX_WINDOWEDGE as isize, 0);
+        assert_eq!(result & WS_EX_APPWINDOW as isize, 0);
+    }
+
+    #[test]
+    fn interactive_clears_click_through_while_keeping_noactivate_topmost() {
+        let initial = (WS_EX_NOACTIVATE
+            | WS_EX_TOOLWINDOW
+            | WS_EX_TOPMOST
+            | WS_EX_LAYERED
+            | WS_EX_TRANSPARENT
+            | WS_EX_WINDOWEDGE) as isize;
+        let result = compute_win32_ex_style(initial, true);
+        assert_ne!(result & WS_EX_NOACTIVATE as isize, 0);
+        assert_ne!(result & WS_EX_TOOLWINDOW as isize, 0);
+        assert_ne!(result & WS_EX_TOPMOST as isize, 0);
+        assert_eq!(result & WS_EX_LAYERED as isize, 0);
+        assert_eq!(result & WS_EX_TRANSPARENT as isize, 0);
+        assert_eq!(result & WS_EX_APPWINDOW as isize, 0);
     }
 }

@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <title>voice-ime System Tray Idle - B1 M3 Tonal Keycap</title>
+  <!-- Full-bleed (12..500) tray-optimized B1 keycap for crisp 16x16 / 20x20 / 24x24 legibility on Dark & Light Win11 trays -->
+  <path d="M 148 12 L 364 12 C 448 12 500 64 500 148 L 500 364 C 500 448 448 500 364 500 L 148 500 C 64 500 12 448 12 364 L 12 148 C 12 64 64 12 148 12 Z"
+        fill="#D6CEC3"/>
+  <path d="M 148 16 L 364 16 C 445.5 16 496 66.5 496 148 L 496 364 C 496 445.5 445.5 496 364 496 L 148 496 C 66.5 496 16 445.5 16 364 L 16 148 C 16 66.5 66.5 16 148 16 Z"
+        stroke="#B8AFA2" stroke-width="8"/>
+
+  <!-- Flat 2D keycap elevation lip -->
+  <rect x="60" y="72" width="392" height="384" rx="76" fill="#BDB5A8"/>
+
+  <!-- Flat M3 Surface Lowest keycap top face -->
+  <rect x="60" y="56" width="392" height="376" rx="74" fill="#FAF7F2"/>
+
+  <!-- Bold tray-optimized 4-dot acoustic cluster (stays razor sharp even at 16x16 100% DPI) -->
+  <g fill="#201F1D">
+    <circle cx="154" cy="242" r="34"/>
+    <circle cx="250" cy="242" r="34"/>
+    <circle cx="154" cy="338" r="34"/>
+    <circle cx="250" cy="338" r="34"/>
+  </g>
+
+  <!-- Signature B1 Signal Coral-Orange standby LED dot -->
+  <circle cx="358" cy="154" r="46" fill="#EE4B22"/>
+</svg>

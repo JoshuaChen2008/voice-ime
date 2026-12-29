@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <title>voice-ime System Tray Recording - B1 M3 Tonal Keycap Active</title>
+  <!-- Backlit Signal Coral-Orange PTT keycap: unmistakable active recording state at 16x16 on Dark & Light Win11 trays -->
+  <path d="M 148 12 L 364 12 C 448 12 500 64 500 148 L 500 364 C 500 448 448 500 364 500 L 148 500 C 64 500 12 448 12 364 L 12 148 C 12 64 64 12 148 12 Z"
+        fill="#C83412"/>
+  <path d="M 148 16 L 364 16 C 445.5 16 496 66.5 496 148 L 496 364 C 496 445.5 445.5 496 364 496 L 148 496 C 66.5 496 16 445.5 16 364 L 16 148 C 16 66.5 66.5 16 148 16 Z"
+        stroke="#A8270A" stroke-width="8"/>
+
+  <!-- Pressed keycap flat elevation lip -->
+  <rect x="60" y="72" width="392" height="384" rx="76" fill="#BA2E0E"/>
+
+  <!-- Illuminated Signal Coral-Orange keycap face -->
+  <rect x="60" y="56" width="392" height="376" rx="74" fill="#F24C22"/>
+
+  <!-- Crisp pure white acoustic cluster -->
+  <g fill="#FFFFFF">
+    <circle cx="154" cy="242" r="34"/>
+    <circle cx="250" cy="242" r="34"/>
+    <circle cx="154" cy="338" r="34"/>
+    <circle cx="250" cy="338" r="34"/>
+  </g>
+
+  <!-- Bright white live recording dot -->
+  <circle cx="358" cy="154" r="46" fill="#FFFFFF"/>
+</svg>

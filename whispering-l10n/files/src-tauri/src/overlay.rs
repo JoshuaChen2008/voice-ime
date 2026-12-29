@@ -74,8 +74,14 @@ pub fn ensure_overlay_window(app: &AppHandle) -> Result<WebviewWindow, String> {
 }
 
 pub fn emit_level(app: &AppHandle, rms: f32) {
+    let payload = OverlayLevelPayload { rms };
     if OVERLAY_VISIBLE.load(Ordering::Relaxed) {
-        let _ = app.emit_to(OVERLAY_LABEL, "overlay:level", OverlayLevelPayload { rms });
+        let _ = app.emit_to(OVERLAY_LABEL, "overlay:level", payload.clone());
+    }
+    if let Some(main) = app.get_webview_window("main") {
+        if main.is_visible().unwrap_or(false) {
+            let _ = app.emit_to("main", "overlay:level", payload);
+        }
     }
 }
 

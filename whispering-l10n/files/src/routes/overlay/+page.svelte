@@ -416,11 +416,11 @@
 		min-width: 120px;
 		max-height: 40px;
 		padding: 3px 11px;
-		border-radius: 11px;
-		background: rgba(18, 18, 22, 0.88);
-		border: 1px solid rgba(255, 255, 255, 0.12);
-		box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
-		color: #e4e4e7;
+		border-radius: 12px;
+		background: rgba(24, 22, 20, 0.92);
+		border: 1px solid rgba(250, 245, 236, 0.13);
+		box-shadow: 0 4px 12px rgba(0, 0, 0, 0.30);
+		color: #f4f0e8;
 		font-size: 12px;
 		line-height: 17px;
 		box-sizing: border-box;
@@ -459,12 +459,12 @@
 		align-items: center;
 		justify-content: center;
 		gap: 9px;
-		background: rgba(18, 18, 22, 0.92);
-		border: 1px solid rgba(255, 255, 255, 0.14);
+		background: rgba(24, 22, 20, 0.94);
+		border: 1px solid rgba(250, 245, 236, 0.14);
 		box-shadow:
-			0 4px 12px rgba(0, 0, 0, 0.34),
+			0 4px 12px rgba(0, 0, 0, 0.36),
 			inset 0 1px 0 rgba(255, 255, 255, 0.06);
-		color: #f4f4f5;
+		color: #f4f0e8;
 		opacity: 0;
 		transform: translateY(6px) scale(0.96);
 		transition:
@@ -525,12 +525,12 @@
 	}
 
 	.ctrl.stop {
-		background: #ef4444;
+		background: #ee4b22;
 		color: #ffffff;
 	}
 
 	.ctrl.stop:hover:not(:disabled) {
-		background: #dc2626;
+		background: #d93e17;
 	}
 
 	.meter-group {
@@ -551,7 +551,7 @@
 		width: 2.5px;
 		min-height: 3px;
 		border-radius: 9999px;
-		background: #f4f4f5;
+		background: #f4f0e8;
 		transition: height 48ms linear;
 	}
 

@@ -1,0 +1,127 @@
+/* ==========================================================================
+   voice-ime Global Material Design 3 Warm Tonal Theme (B1 Keycap Identity)
+   Loaded immediately after @epicenter/ui/app.css so every route, dialog,
+   popover, and control harmonizes with the B1 M3 Tonal Keycap brand mark.
+   ========================================================================== */
+
+:root {
+	--radius: 0.875rem;
+	--background: #efebe4;
+	--foreground: #1f1e1c;
+	--card: #faf7f2;
+	--card-foreground: #1f1e1c;
+	--popover: #fcf9f4;
+	--popover-foreground: #1f1e1c;
+	--primary: #df431b;
+	--primary-foreground: #ffffff;
+	--secondary: #e7e1d7;
+	--secondary-foreground: #232220;
+	--muted: #f2ede5;
+	--muted-foreground: #6b655d;
+	--accent: #e5dfd4;
+	--accent-foreground: #1f1e1c;
+	--destructive: #cc2f1f;
+	--warning: #c97a16;
+	--success: #1b8753;
+	--border: rgba(35, 34, 32, 0.09);
+	--input: rgba(35, 34, 32, 0.14);
+	--ring: rgba(223, 67, 27, 0.42);
+	--sidebar: #e7e1d7;
+	--sidebar-foreground: #232220;
+	--sidebar-primary: #df431b;
+	--sidebar-primary-foreground: #ffffff;
+	--sidebar-accent: #ddd5c9;
+	--sidebar-accent-foreground: #1f1e1c;
+	--sidebar-border: rgba(35, 34, 32, 0.085);
+	--sidebar-ring: rgba(223, 67, 27, 0.4);
+	--voice-accent: #ee4b22;
+	--voice-accent-soft: rgba(238, 75, 34, 0.12);
+	--voice-accent-ink: #c63714;
+	--voice-surface-low: #f3efe8;
+	--voice-home-glow: linear-gradient(
+		180deg,
+		rgba(238, 75, 34, 0.065) 0%,
+		rgba(239, 235, 228, 0) 360px
+	);
+}
+
+.dark {
+	--background: #171615;
+	--foreground: #f4f0e8;
+	--card: #232120;
+	--card-foreground: #f4f0e8;
+	--popover: #272523;
+	--popover-foreground: #f4f0e8;
+	--primary: #f2572b;
+	--primary-foreground: #ffffff;
+	--secondary: #2c2927;
+	--secondary-foreground: #f4f0e8;
+	--muted: #292624;
+	--muted-foreground: #9d968c;
+	--accent: #33302d;
+	--accent-foreground: #f4f0e8;
+	--destructive: #ef5343;
+	--warning: #e8a538;
+	--success: #34d399;
+	--border: rgba(250, 245, 236, 0.085);
+	--input: rgba(250, 245, 236, 0.14);
+	--ring: rgba(242, 87, 43, 0.48);
+	--sidebar: #1d1b1a;
+	--sidebar-foreground: #ede8df;
+	--sidebar-primary: #f2572b;
+	--sidebar-primary-foreground: #ffffff;
+	--sidebar-accent: #2b2826;
+	--sidebar-accent-foreground: #f4f0e8;
+	--sidebar-border: rgba(250, 245, 236, 0.075);
+	--sidebar-ring: rgba(242, 87, 43, 0.45);
+	--voice-accent: #ff5b2e;
+	--voice-accent-soft: rgba(255, 91, 46, 0.16);
+	--voice-accent-ink: #ff8b68;
+	--voice-surface-low: #2b2826;
+	--voice-home-glow: linear-gradient(
+		180deg,
+		rgba(255, 91, 46, 0.085) 0%,
+		rgba(23, 22, 21, 0) 360px
+	);
+}
+
+/* Soft M3 tonal scrollbars */
+::-webkit-scrollbar {
+	width: 8px;
+	height: 8px;
+}
+
+::-webkit-scrollbar-track {
+	background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+	background: rgba(128, 120, 110, 0.28);
+	border-radius: 9999px;
+	border: 2px solid transparent;
+	background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+	background: rgba(128, 120, 110, 0.48);
+	border: 2px solid transparent;
+	background-clip: content-box;
+}
+
+/* Home ambient top warmth matching Murmure's subtle depth cue */
+.voice-home-ambient {
+	background-image: var(--voice-home-glow);
+}
+
+/* Tonal M3 cards without heavy wireframe borders */
+.voice-tonal-card {
+	background: var(--card);
+	border: 1px solid var(--border);
+	border-radius: 1.25rem;
+}
+
+.voice-tonal-pill {
+	background: var(--card);
+	border: 1px solid var(--border);
+	border-radius: 0.95rem;
+}

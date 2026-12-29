@@ -13582,7 +13582,7 @@ index 6397caa..8c87098 100644
  
  	<div class="flex items-center justify-between gap-2 w-full">
 diff --git a/apps/whispering/src/routes/(app)/+layout.svelte b/apps/whispering/src/routes/(app)/+layout.svelte
-index 8b6e691..d7a3a99 100644
+index 8b6e691..9e4c649 100644
 --- a/apps/whispering/src/routes/(app)/+layout.svelte
 +++ b/apps/whispering/src/routes/(app)/+layout.svelte
 @@ -1,17 +1,24 @@
@@ -13606,7 +13606,7 @@ index 8b6e691..d7a3a99 100644
 +	const sidebarOpen = createPersistedState({
 +		key: 'whispering-sidebar-open',
 +		schema: type('boolean'),
-+		onParseError: () => false,
++		onParseError: () => true,
 +	});
  	let unlistenNavigate: UnlistenFn | null = null;
  
@@ -13649,19 +13649,20 @@ index 8b6e691..d7a3a99 100644
 +	</div>
  </Sidebar.Provider>
 diff --git a/apps/whispering/src/routes/(app)/+page.svelte b/apps/whispering/src/routes/(app)/+page.svelte
-index b056c22..2394389 100644
+index b056c22..1d8260d 100644
 --- a/apps/whispering/src/routes/(app)/+page.svelte
 +++ b/apps/whispering/src/routes/(app)/+page.svelte
-@@ -1,7 +1,6 @@
+@@ -1,7 +1,7 @@
  <script lang="ts">
  	import { commandCallbacks } from '$lib/commands';
 -	import NavItems from '$lib/components/NavItems.svelte';
 -	import TranscriptDialog from '$lib/components/copyable/TranscriptDialog.svelte';
++	import VoiceWaveform from '$lib/components/VoiceWaveform.svelte';
 +	import TextPreviewDialog from '$lib/components/copyable/TextPreviewDialog.svelte';
  	import {
  		CompressionSelector,
  		TranscriptionSelector,
-@@ -9,18 +8,22 @@
+@@ -9,18 +9,20 @@
  	} from '$lib/components/settings';
  	import ManualDeviceSelector from '$lib/components/settings/selectors/ManualDeviceSelector.svelte';
  	import VadDeviceSelector from '$lib/components/settings/selectors/VadDeviceSelector.svelte';
@@ -13684,28 +13685,24 @@ index b056c22..2394389 100644
 +	import { createCopyFn } from '$lib/utils/createCopyFn';
  	import { viewTransition } from '$lib/utils/viewTransitions';
 +	import { createPersistedState } from '@epicenter/svelte-utils';
-+	import { Badge } from '@epicenter/ui/badge';
  	import { Button } from '@epicenter/ui/button';
-+	import * as Card from '@epicenter/ui/card';
 +	import { CopyButton } from '@epicenter/ui/copy-button';
  	import {
  		ACCEPT_AUDIO,
  		ACCEPT_VIDEO,
-@@ -28,37 +31,240 @@
+@@ -28,37 +30,277 @@
  		MEGABYTE,
  	} from '@epicenter/ui/file-drop-zone';
  	import * as Kbd from '@epicenter/ui/kbd';
 -	import { Link } from '@epicenter/ui/link';
+-	import * as ToggleGroup from '@epicenter/ui/toggle-group';
 +	import { Switch } from '@epicenter/ui/switch';
 +	import * as Tabs from '@epicenter/ui/tabs';
- 	import * as ToggleGroup from '@epicenter/ui/toggle-group';
 +	import { cn } from '@epicenter/ui/utils';
 +	import ArrowUpRightIcon from '@lucide/svelte/icons/arrow-up-right';
 +	import AudioWaveformIcon from '@lucide/svelte/icons/audio-waveform';
-+	import CpuIcon from '@lucide/svelte/icons/cpu';
-+	import KeyboardIcon from '@lucide/svelte/icons/keyboard';
++	import BookMarkedIcon from '@lucide/svelte/icons/book-marked';
 +	import MicIcon from '@lucide/svelte/icons/mic';
-+	import SparklesIcon from '@lucide/svelte/icons/sparkles';
 +	import SquareIcon from '@lucide/svelte/icons/square';
 +	import UploadIcon from '@lucide/svelte/icons/upload';
 +	import XIcon from '@lucide/svelte/icons/x';
@@ -13723,15 +13720,49 @@ index b056c22..2394389 100644
  	const latestRecordingQuery = createQuery(
  		() => rpc.db.recordings.getLatest.options,
  	);
++	const allRecordingsQuery = createQuery(
++		() => rpc.db.recordings.getAll.options,
++	);
 +	const transformationsQuery = createQuery(
 +		() => rpc.db.transformations.getAll.options,
 +	);
++	const dictionaryQuery = createQuery(() => rpc.dictionary.load.options);
 +	const manualDevicesQuery = createQuery(() => ({
 +		...rpc.recorder.enumerateDevices.options,
 +		enabled: isDesktop && settings.value['recording.method'] !== 'navigator',
 +	}));
  
- 	const latestRecording = $derived(latestRecordingQuery.data);
+-	const latestRecording = $derived(latestRecordingQuery.data);
++	const allRecordings = $derived(allRecordingsQuery.data ?? []);
++	// Prefer the newest recording if transcribing or non-empty; otherwise surface the latest recording with actual text.
++	const featuredRecording = $derived.by(() => {
++		const newest = latestRecordingQuery.data;
++		if (
++			newest &&
++			(newest.transcriptionStatus === 'TRANSCRIBING' ||
++				(newest.transcribedText ?? '').trim().length > 0)
++		) {
++			return newest;
++		}
++		return (
++			allRecordings.find((r) => (r.transcribedText ?? '').trim().length > 0) ??
++			newest
++		);
++	});
++	const latestRecording = $derived(featuredRecording);
++	const recentOlderRecordings = $derived(
++		allRecordings
++			.filter(
++				(r) =>
++					r.id !== latestRecording?.id &&
++					(r.transcribedText ?? '').trim().length > 0,
++			)
++			.slice(0, 3),
++	);
++	const enabledDictionaryCount = $derived(
++		(dictionaryQuery.data?.entries ?? []).filter((e) => e.enabled).length,
++	);
++
 +	const latestRunQuery = createQuery(() => ({
 +		...rpc.db.runs.getLatestByRecordingId(() => latestRecording?.id ?? '')
 +			.options,
@@ -13757,6 +13788,7 @@ index b056c22..2394389 100644
 +	const isManualRecording = $derived(getRecorderStateQuery.data === 'RECORDING');
 +	const isVadActive = $derived(vadRecorder.state !== 'IDLE');
 +	const isVadSpeaking = $derived(vadRecorder.state === 'SPEECH_DETECTED');
++	const isAnyRecording = $derived(isManualRecording || isVadSpeaking);
 +
 +	// Microphone readiness details
 +	const recordingMode = $derived(settings.value['recording.mode']);
@@ -13792,23 +13824,21 @@ index b056c22..2394389 100644
 +	);
 +	const asrStatus = $derived(isLocalSpeaches ? desktopRpc.asr.status : undefined);
 +	const asrPending = $derived(isLocalSpeaches ? desktopRpc.asr.pending : null);
-+	const asrStatusSummary = $derived.by(() => {
-+		if (!isLocalSpeaches) return null;
++	const asrDotClass = $derived.by(() => {
++		if (!isLocalSpeaches) return 'bg-emerald-500';
 +		if (
 +			asrPending === 'start' ||
 +			asrPending === 'restart' ||
 +			asrStatus?.state === 'starting'
 +		) {
-+			return { label: 'ASR Starting', tone: 'amber' as const };
++			return 'bg-amber-500';
 +		}
-+		if (!asrStatus) return { label: 'ASR Checking', tone: 'muted' as const };
-+		if (asrStatus.state === 'error')
-+			return { label: 'ASR Error', tone: 'red' as const };
-+		if (asrStatus.state === 'stopped')
-+			return { label: 'ASR Offline', tone: 'red' as const };
-+		if (!asrStatus.loadedModel)
-+			return { label: 'ASR Standby', tone: 'sky' as const };
-+		return { label: 'Ready', tone: 'emerald' as const };
++		if (!asrStatus) return 'bg-zinc-400';
++		if (asrStatus.state === 'error' || asrStatus.state === 'stopped') {
++			return 'bg-destructive';
++		}
++		if (!asrStatus.loadedModel) return 'bg-sky-500';
++		return 'bg-emerald-500';
 +	});
 +
 +	const transcriptionDetail = $derived.by(() => {
@@ -13816,11 +13846,11 @@ index b056c22..2394389 100644
 +		switch (selectedService.location) {
 +			case 'self-hosted': {
 +				const modelId = settings.value['transcription.speaches.modelId'];
-+				const shortModel =
++				return (
 +					formatSpeachesModelLabel(modelId) ||
 +					settings.value[selectedService.serverUrlField] ||
-+					'Local server';
-+				return shortModel;
++					'Local server'
++				);
 +			}
 +			case 'cloud':
 +				return settings.value[selectedService.modelSettingKey];
@@ -13915,7 +13945,15 @@ index b056c22..2394389 100644
 +	function formatTimestamp(iso: string) {
 +		const parsed = new Date(iso);
 +		if (Number.isNaN(parsed.getTime())) return '';
-+		return format(parsed, 'MM-dd HH:mm:ss');
++		return format(parsed, 'MM-dd HH:mm');
++	}
++
++	function handlePrimaryRecordClick() {
++		if (recordingMode === 'vad') {
++			commandCallbacks.toggleVadRecording();
++		} else {
++			commandCallbacks.toggleManualRecording();
++		}
 +	}
  
  	const availableModes = $derived(
@@ -13935,7 +13973,7 @@ index b056c22..2394389 100644
  	const AUDIO_EXTENSIONS = [
  		'mp3',
  		'wav',
-@@ -81,10 +287,8 @@
+@@ -81,10 +323,8 @@
  		'm4v',
  	] as const;
  
@@ -13946,7 +13984,7 @@ index b056c22..2394389 100644
  	onMount(async () => {
  		if (!window.__TAURI_INTERNALS__) return;
  		try {
-@@ -106,7 +310,6 @@
+@@ -106,7 +346,6 @@
  					if (event.payload.type !== 'drop' || event.payload.paths.length === 0)
  						return;
  
@@ -13954,7 +13992,7 @@ index b056c22..2394389 100644
  					const pathResults = await Promise.all(
  						event.payload.paths.map(async (path) => ({
  							path,
-@@ -119,7 +322,7 @@
+@@ -119,7 +358,7 @@
  
  					if (validPaths.length === 0) {
  						rpc.notify.warning.execute({
@@ -13963,7 +14001,7 @@ index b056c22..2394389 100644
  							description: 'Please drop audio or video files',
  						});
  						return;
-@@ -127,13 +330,12 @@
+@@ -127,13 +366,12 @@
  
  					await settings.switchRecordingMode('upload');
  
@@ -13978,7 +14016,7 @@ index b056c22..2394389 100644
  							description: error.message,
  						});
  						return;
-@@ -146,7 +348,7 @@
+@@ -146,7 +384,7 @@
  			);
  		} catch (error) {
  			rpc.notify.error.execute({
@@ -13987,7 +14025,7 @@ index b056c22..2394389 100644
  				description: `${error}`,
  			});
  		}
-@@ -154,7 +356,6 @@
+@@ -154,7 +392,6 @@
  
  	onDestroy(() => {
  		unlistenDragDrop?.();
@@ -13995,7 +14033,7 @@ index b056c22..2394389 100644
  		if (latestRecording?.id) {
  			services.db.recordings.revokeAudioUrl(latestRecording.id);
  		}
-@@ -165,244 +366,432 @@
+@@ -165,244 +402,407 @@
  	<title>Whispering</title>
  </svelte:head>
  
@@ -14021,17 +14059,22 @@ index b056c22..2394389 100644
 -			}
 -		}
 -		class="w-full"
-+<div class="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-5 px-6 py-6">
-+	<!-- Section 1: 4-Card Readiness Strip -->
-+	<section
-+		aria-label="Readiness overview"
-+		class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
- 	>
+-	>
 -		{#each availableModes as option}
 -			<ToggleGroup.Item
 -				value={option.value}
 -				aria-label={`Switch to ${option.label.toLowerCase()} mode`}
--			>
++<div class="voice-home-ambient flex w-full flex-1 flex-col">
++	<div class="mx-auto flex w-full max-w-[820px] flex-1 flex-col gap-4 px-5 py-5 sm:px-6">
++		<!-- Tier 1: Murmure-inspired 3 Compact Tonal Status Pills -->
++		<section
++			aria-label="Readiness overview"
++			class="grid grid-cols-1 gap-2.5 sm:grid-cols-3"
++		>
++			<!-- Pill 1: Transcription Engine -->
++			<div
++				class="voice-tonal-pill flex items-center justify-between gap-2 px-3.5 py-2.5"
+ 			>
 -				{option.icon}
 -				{option.label}
 -			</ToggleGroup.Item>
@@ -14048,17 +14091,36 @@ index b056c22..2394389 100644
 -				onclick={() => commandCallbacks.toggleManualRecording()}
 -				variant="ghost"
 -				class="shrink-0 size-32 sm:size-36 lg:size-40 xl:size-44 transform items-center justify-center overflow-hidden duration-300 ease-in-out"
--			>
++				<div class="flex min-w-0 items-center gap-2.5">
++					<span class={cn('size-2 shrink-0 rounded-full', asrDotClass)}></span>
++					<div class="min-w-0">
++						<p
++							class="truncate text-xs font-semibold leading-tight text-foreground"
++							title={transcriptionDetail}
++							data-no-translate
++						>
++							{transcriptionDetail}
++						</p>
++						<p
++							class="truncate text-[11px] leading-tight text-muted-foreground"
++							data-no-translate
++						>
++							{selectedService?.name ?? 'Transcription'}
++						</p>
++					</div>
++				</div>
++				<TranscriptionSelector class="size-7 shrink-0" />
++			</div>
++
++			<!-- Pill 2: AI Post-Processing -->
++			<div
++				class="voice-tonal-pill flex items-center justify-between gap-2 px-3.5 py-2.5"
+ 			>
 -				<span
 -					style="filter: drop-shadow(0px 2px 4px rgba(0, 0, 0, 0.5)); view-transition-name: {viewTransition
 -						.global.microphone};"
 -					class="text-[100px] sm:text-[110px] lg:text-[120px] xl:text-[130px] leading-none"
-+		<!-- Card 1: Microphone -->
-+		<Card.Root class="gap-2.5 py-3.5 shadow-none">
-+			<div class="flex h-7 items-center justify-between gap-2 px-4">
-+				<div
-+					class="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-xs font-medium text-muted-foreground"
- 				>
+-				>
 -					{RECORDER_STATE_TO_ICON[getRecorderStateQuery.data ?? 'IDLE']}
 -				</span>
 -			</Button>
@@ -14070,24 +14132,26 @@ index b056c22..2394389 100644
 -						variant="ghost"
 -						size="icon"
 -						style="view-transition-name: {viewTransition.global.cancel};"
-+					<MicIcon class="size-3.5 shrink-0" />
-+					<span>Microphone</span>
-+				</div>
-+				<div class="flex shrink-0 items-center gap-1">
-+					<Badge
-+						variant="secondary"
-+						class="h-5 px-1.5 text-[10px] font-medium"
-+						data-no-translate
++				<div class="min-w-0">
++					<p
++						class={cn(
++							'truncate text-xs font-semibold leading-tight',
++							selectedTransformation
++								? 'text-foreground'
++								: 'text-muted-foreground',
++						)}
++						title={selectedTransformation?.title || 'Raw transcript only'}
++						data-no-translate={selectedTransformation ? '' : undefined}
  					>
 -						🚫
 -					</Button>
-+						{methodBadgeLabel}
-+					</Badge>
-+					{#if recordingMode === 'vad'}
-+						<VadDeviceSelector class="size-7" />
-+					{:else}
-+						<ManualDeviceSelector class="size-7" />
-+					{/if}
++						{selectedTransformation
++							? selectedTransformation.title || selectedTransformation.id
++							: 'Raw transcript only'}
++					</p>
++					<p class="truncate text-[11px] leading-tight text-muted-foreground">
++						Post-Processing
++					</p>
  				</div>
 -			{:else}
 -				<div class="absolute -right-32 bottom-4 flex items-center gap-0.5">
@@ -14095,26 +14159,14 @@ index b056c22..2394389 100644
 -					<CompressionSelector />
 -					<TranscriptionSelector />
 -					<TransformationSelector />
-+			</div>
-+			<div class="px-4">
-+				<p
-+					class="truncate text-sm font-medium leading-snug text-foreground"
-+					title={activeDeviceLabel}
-+					data-no-translate={activeDeviceId ? '' : undefined}
-+				>
-+					{activeDeviceLabel}
-+				</p>
-+			</div>
-+		</Card.Root>
-+
-+		<!-- Card 2: Transcription Engine -->
-+		<Card.Root class="gap-2.5 py-3.5 shadow-none">
-+			<div class="flex h-7 items-center justify-between gap-2 px-4">
-+				<div
-+					class="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-xs font-medium text-muted-foreground"
-+				>
-+					<CpuIcon class="size-3.5 shrink-0" />
-+					<span>Transcription Engine</span>
++				<div class="flex shrink-0 items-center gap-1">
++					<Switch
++						checked={!!selectedTransformation}
++						disabled={transformations.length === 0}
++						onCheckedChange={togglePostProcessing}
++						aria-label="Toggle post-processing"
++					/>
++					<TransformationSelector class="size-7" />
  				</div>
 -			{/if}
 -		</div>
@@ -14128,55 +14180,62 @@ index b056c22..2394389 100644
 -				onclick={() => commandCallbacks.toggleVadRecording()}
 -				variant="ghost"
 -				class="shrink-0 size-32 sm:size-36 lg:size-40 xl:size-44 transform items-center justify-center overflow-hidden duration-300 ease-in-out"
--			>
++			</div>
++
++			<!-- Pill 3: Personal Dictionary & Total Activity -->
++			<a
++				href="/dictionary"
++				class="voice-tonal-pill group flex items-center justify-between gap-2 px-3.5 py-2.5 transition-colors hover:bg-accent/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+ 			>
 -				<span
 -					style="filter: drop-shadow(0px 2px 4px rgba(0, 0, 0, 0.5)); view-transition-name: {viewTransition
 -						.global.microphone};"
 -					class="text-[100px] sm:text-[110px] lg:text-[120px] xl:text-[130px] leading-none"
-+				<TranscriptionSelector class="size-7 shrink-0" />
-+			</div>
-+			<div class="flex items-center justify-between gap-2 px-4">
-+				<div class="min-w-0">
-+					<p
-+						class="truncate text-sm font-medium leading-snug text-foreground"
-+						data-no-translate
++				<div class="flex min-w-0 items-center gap-2.5">
++					<span
++						class="flex size-7 shrink-0 items-center justify-center rounded-lg bg-[var(--voice-accent-soft)] text-[var(--voice-accent-ink)]"
 +					>
-+						{selectedService?.name ?? 'Not selected'}
-+					</p>
-+					<p
-+						class="truncate text-xs leading-snug text-muted-foreground"
-+						title={transcriptionDetail}
-+						data-no-translate
-+					>
-+						{transcriptionDetail}
-+					</p>
++						<BookMarkedIcon class="size-3.5" />
++					</span>
++					<div class="min-w-0">
++						<p class="flex items-center gap-1.5 truncate text-xs font-semibold leading-tight text-foreground">
++							<span>Dictionary</span>
++							<span
++								class="rounded-full bg-[var(--voice-surface-low)] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
++								data-no-translate
++							>
++								{enabledDictionaryCount}
++							</span>
++						</p>
++						<p class="mt-0.5 truncate text-[11px] leading-tight text-muted-foreground">
++							<span>Recordings</span>
++							<span class="mx-1 opacity-45">·</span>
++							<span class="font-mono tabular-nums" data-no-translate>
++								{allRecordings.length}
++							</span>
++						</p>
++					</div>
 +				</div>
-+				{#if asrStatusSummary}
-+					<Badge
-+						variant="outline"
-+						class={cn(
-+							'shrink-0 text-[10px]',
-+							asrStatusSummary.tone === 'emerald' &&
-+								'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
-+							asrStatusSummary.tone === 'sky' &&
-+								'border-sky-500/30 bg-sky-500/10 text-sky-600 dark:text-sky-400',
-+							asrStatusSummary.tone === 'amber' &&
-+								'border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400',
-+							asrStatusSummary.tone === 'red' &&
-+								'border-destructive/30 bg-destructive/10 text-destructive',
-+						)}
-+					>
-+						{asrStatusSummary.label}
-+					</Badge>
-+				{/if}
-+			</div>
-+		</Card.Root>
++				<ArrowUpRightIcon
++					class="size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
++				/>
++			</a>
++		</section>
 +
-+		<!-- Card 3: Post-Processing -->
-+		<Card.Root class="gap-2.5 py-3.5 shadow-none">
-+			<div class="flex h-7 items-center justify-between gap-2 px-4">
++		<!-- Tier 2: Hero Audio Waveform Stage (Murmure skeleton x B1 M3 Tonal warmth) -->
++		<section
++			aria-label="Live dictation stage"
++			class={cn(
++				'voice-tonal-card flex flex-col gap-3.5 p-4 transition-shadow sm:p-5',
++				isAnyRecording && 'ring-1 ring-[var(--voice-accent)]',
++			)}
++		>
++			<!-- Stage Top Row: Mode Switcher + Embedded Microphone Controls -->
++			<div class="flex flex-wrap items-center justify-between gap-2">
 +				<div
-+					class="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-xs font-medium text-muted-foreground"
++					class="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[var(--voice-surface-low)] p-1"
++					role="tablist"
++					aria-label="Recording mode"
  				>
 -					{VAD_STATE_TO_ICON[vadRecorder.state]}
 -				</span>
@@ -14184,11 +14243,51 @@ index b056c22..2394389 100644
 -			{#if vadRecorder.state === 'IDLE'}
 -				<div class="absolute -right-32 bottom-4 flex items-center gap-0.5">
 -					<VadDeviceSelector />
--					<CompressionSelector />
++					{#each availableModes as option (option.value)}
++						{@const ModeIcon = modeIcons[option.value]}
++						{@const active = recordingMode === option.value}
++						<button
++							type="button"
++							role="tab"
++							aria-selected={active}
++							onclick={() => settings.switchRecordingMode(option.value)}
++							class={cn(
++								'inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-[11.5px] font-medium transition-colors',
++								active
++									? 'bg-foreground text-background shadow-xs'
++									: 'text-muted-foreground hover:text-foreground',
++							)}
++						>
++							<ModeIcon class="size-3.5" />
++							<span>{option.label}</span>
++						</button>
++					{/each}
++				</div>
++
++				<div class="flex min-w-0 items-center gap-1">
++					<span
++						class="hidden max-w-[165px] truncate text-xs text-muted-foreground md:inline"
++						title={activeDeviceLabel}
++					>
++						<span class="font-mono text-[10.5px] opacity-75" data-no-translate>
++							{methodBadgeLabel}
++						</span>
++						<span class="mx-1 opacity-40">·</span>
++						<span
++							class="font-medium text-foreground"
++							data-no-translate={activeDeviceId ? '' : undefined}
++						>
++							{activeDeviceLabel}
++						</span>
++					</span>
++					{#if recordingMode === 'vad'}
++						<VadDeviceSelector class="size-7" />
++					{:else}
++						<ManualDeviceSelector class="size-7" />
++					{/if}
+ 					<CompressionSelector />
 -					<TranscriptionSelector />
 -					<TransformationSelector />
-+					<SparklesIcon class="size-3.5 shrink-0" />
-+					<span>Post-Processing</span>
  				</div>
 -			{/if}
 -		</div>
@@ -14201,94 +14300,7 @@ index b056c22..2394389 100644
 -				onUpload={(files) => {
 -					if (files.length > 0) {
 -						rpc.commands.uploadRecordings.execute({ files });
-+				<div class="flex shrink-0 items-center gap-1">
-+					<Switch
-+						checked={!!selectedTransformation}
-+						disabled={transformations.length === 0}
-+						onCheckedChange={togglePostProcessing}
-+						aria-label="Toggle post-processing"
-+					/>
-+					<TransformationSelector class="size-7" />
-+				</div>
-+			</div>
-+			<div class="px-4">
-+				<p
-+					class={cn(
-+						'truncate text-sm font-medium leading-snug',
-+						selectedTransformation
-+							? 'text-foreground'
-+							: 'text-muted-foreground',
-+					)}
-+					title={selectedTransformation?.title || 'Raw transcript only'}
-+					data-no-translate={selectedTransformation ? '' : undefined}
-+				>
-+					{selectedTransformation
-+						? selectedTransformation.title || selectedTransformation.id
-+						: 'Raw transcript only'}
-+				</p>
-+			</div>
-+		</Card.Root>
-+
-+		<!-- Card 4: Shortcuts -->
-+		<a
-+			href={shortcutsHref}
-+			class="group block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-+		>
-+			<Card.Root
-+				class="h-full gap-2.5 py-3.5 shadow-none transition-colors group-hover:border-foreground/25 group-hover:bg-accent/30"
-+			>
-+				<div class="flex h-7 items-center justify-between gap-2 px-4">
-+					<div
-+						class="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-xs font-medium text-muted-foreground"
-+					>
-+						<KeyboardIcon class="size-3.5 shrink-0" />
-+						<span>Shortcuts</span>
-+					</div>
-+					<ArrowUpRightIcon
-+						class="size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
-+					/>
-+				</div>
-+				<div class="space-y-1.5 px-4">
-+					<div class="flex min-w-0 items-center justify-between gap-2 text-xs leading-5">
-+						<span class="shrink-0 whitespace-nowrap font-medium text-foreground">Hold to talk</span>
-+						{#if pushToTalkShortcut}
-+							<Kbd.Root class="h-5 shrink-0 whitespace-nowrap px-1.5 text-[11px] leading-none">
-+								{getShortcutDisplayLabel(pushToTalkShortcut)}
-+							</Kbd.Root>
-+						{:else}
-+							<span class="shrink-0 whitespace-nowrap text-muted-foreground">Not set</span>
-+						{/if}
-+					</div>
-+					<div class="flex min-w-0 items-center justify-between gap-2 text-xs leading-5">
-+						<span class="shrink-0 whitespace-nowrap text-muted-foreground">Toggle</span>
-+						{#if toggleRecordingShortcut}
-+							<Kbd.Root class="h-5 shrink-0 whitespace-nowrap px-1.5 text-[11px] leading-none opacity-85">
-+								{getShortcutDisplayLabel(toggleRecordingShortcut)}
-+							</Kbd.Root>
-+						{:else}
-+							<span class="shrink-0 whitespace-nowrap text-muted-foreground">Not set</span>
-+						{/if}
-+					</div>
-+				</div>
-+			</Card.Root>
-+		</a>
-+	</section>
-+
-+	<!-- Section 2: Main Dictation Stage -->
-+	<Card.Root class="gap-0 overflow-hidden py-0 shadow-none">
-+		<div
-+			class="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/25 px-5 py-3"
-+		>
-+			<ToggleGroup.Root
-+				type="single"
-+				variant="outline"
-+				size="sm"
-+				bind:value={
-+					() => settings.value['recording.mode'],
-+					(mode) => {
-+						if (!mode) return;
-+						settings.switchRecordingMode(mode);
- 					}
+-					}
 -				}}
 -				onFileRejected={({ file, reason }) => {
 -					rpc.notify.error.execute({
@@ -14298,29 +14310,14 @@ index b056c22..2394389 100644
 -				}}
 -				class="h-32 sm:h-36 lg:h-40 xl:h-44 w-full"
 -			/>
-+				}
-+			>
-+				{#each availableModes as option (option.value)}
-+					{@const ModeIcon = modeIcons[option.value]}
-+					<ToggleGroup.Item
-+						value={option.value}
-+						aria-label={`Switch to ${option.label.toLowerCase()} mode`}
-+						class="gap-1.5 px-3 text-xs"
-+					>
-+						<ModeIcon class="size-3.5" />
-+						<span>{option.label}</span>
-+					</ToggleGroup.Item>
-+				{/each}
-+			</ToggleGroup.Root>
-+
- 			<div class="flex items-center gap-1.5">
- 				<CompressionSelector />
+-			<div class="flex items-center gap-1.5">
+-				<CompressionSelector />
 -				<TranscriptionSelector />
 -				<TransformationSelector />
  			</div>
- 		</div>
+-		</div>
 -	{/if}
- 
+-
 -	{#if latestRecording}
 -		<div class="xxs:flex hidden w-full flex-col gap-2">
 -			<TranscriptDialog
@@ -14342,54 +14339,40 @@ index b056c22..2394389 100644
 -					controls
 -					class="h-8 w-full"
 -				></audio>
--			{/if}
++
++			<!-- Stage Centerpiece: Unmistakable Scrolling Studio Audio Waveform or DropZone -->
++			{#if recordingMode === 'upload'}
++				<FileDropZone
++					accept="{ACCEPT_AUDIO}, {ACCEPT_VIDEO}"
++					maxFiles={10}
++					maxFileSize={25 * MEGABYTE}
++					onUpload={async (files) => {
++						if (files.length > 0) {
++							await rpc.commands.uploadRecordings.execute({ files });
++						}
++					}}
++					onFileRejected={({ file, reason }) => {
++						rpc.notify.error.execute({
++							title: 'File rejected',
++							description: `${file.name}: ${reason}`,
++						});
++					}}
++					class="h-36 w-full rounded-2xl"
++				/>
++			{:else}
++				<VoiceWaveform
++					recording={isAnyRecording}
++					listening={isVadActive && !isVadSpeaking}
++					onclick={handlePrimaryRecordClick}
++				/>
+ 			{/if}
 -		</div>
 -	{/if}
-+		<Card.Content class="flex flex-col items-center justify-center px-6 py-9">
-+			{#if recordingMode === 'manual'}
-+				<div class="flex flex-col items-center gap-5">
-+					<div class="relative flex items-center justify-center">
-+						{#if isManualRecording}
-+							<span
-+								class="pointer-events-none absolute -inset-2 animate-ping rounded-full bg-destructive/20"
-+							></span>
-+						{/if}
-+						<button
-+							type="button"
-+							onclick={() => commandCallbacks.toggleManualRecording()}
-+							aria-label={isManualRecording
-+								? 'Stop recording'
-+								: 'Start recording'}
-+							style="view-transition-name: {viewTransition.global.microphone};"
-+							class={cn(
-+								'relative flex size-20 items-center justify-center rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
-+								isManualRecording
-+									? 'bg-destructive text-white ring-4 ring-destructive/20 hover:bg-destructive/90'
-+									: 'bg-primary text-primary-foreground shadow-sm ring-4 ring-primary/10 hover:bg-primary/90',
-+							)}
-+						>
-+							{#if isManualRecording}
-+								<SquareIcon class="size-7 fill-current" />
-+							{:else}
-+								<MicIcon class="size-8" />
-+							{/if}
-+						</button>
-+					</div>
- 
+-
 -	{#if settings.value['ui.layoutMode'] === 'nav-items'}
 -		<NavItems class="xs:flex -mb-2.5 -mt-1 hidden" />
 -	{/if}
-+					<div class="space-y-1 text-center">
-+						<h2 class="text-base font-semibold tracking-tight">
-+							{isManualRecording ? 'Recording…' : 'Ready to dictate'}
-+						</h2>
-+						<p class="text-xs text-muted-foreground">
-+							{isManualRecording
-+								? 'Speak clearly, then release your shortcut or click stop'
-+								: 'Hold your push-to-talk shortcut anywhere or click the microphone'}
-+						</p>
-+					</div>
- 
+-
 -	<div class="xs:flex hidden flex-col items-center gap-3">
 -		{#if settings.value['recording.mode'] === 'manual'}
 -			<p class="text-foreground/75 text-center text-sm">
@@ -14397,7 +14380,13 @@ index b056c22..2394389 100644
 -				{' '}<Link
 -					tooltip="Go to local shortcut in settings"
 -					href="/settings/shortcuts/local"
--				>
++
++			<!-- Stage Bottom Row: Embedded Shortcut Hint + Crisp Action Button -->
++			<div class="flex flex-wrap items-center justify-between gap-2.5">
++				<a
++					href={shortcutsHref}
++					class="group inline-flex min-w-0 flex-wrap items-center gap-1.5 rounded-lg px-1 py-0.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+ 				>
 -					<Kbd.Root
 -						>{getShortcutDisplayLabel(
 -							settings.value['shortcuts.local.toggleManualRecording'],
@@ -14417,90 +14406,53 @@ index b056c22..2394389 100644
 -							>{getShortcutDisplayLabel(
 -								settings.value['shortcuts.global.toggleManualRecording'],
 -							)}</Kbd.Root
-+					{#if isManualRecording}
-+						<Button
-+							variant="outline"
-+							size="sm"
-+							onclick={() => commandCallbacks.cancelManualRecording()}
-+							style="view-transition-name: {viewTransition.global.cancel};"
-+							class="gap-1.5"
++					<span>Hold to talk</span>
++					{#if pushToTalkShortcut}
++						<Kbd.Root class="h-5 px-1.5 text-[11px] leading-none">
++							{getShortcutDisplayLabel(pushToTalkShortcut)}
++						</Kbd.Root>
++					{:else}
++						<span class="underline decoration-dotted">Not set</span>
++					{/if}
++					{#if toggleRecordingShortcut}
++						<span class="opacity-45">·</span>
++						<span>Toggle</span>
++						<Kbd.Root class="h-5 px-1.5 text-[11px] leading-none opacity-85">
++							{getShortcutDisplayLabel(toggleRecordingShortcut)}
++						</Kbd.Root>
++					{/if}
++				</a>
++
++				{#if recordingMode !== 'upload'}
++					<div class="flex items-center gap-2">
++						{#if isManualRecording}
++							<Button
++								variant="outline"
++								size="sm"
++								onclick={() => commandCallbacks.cancelManualRecording()}
++								style="view-transition-name: {viewTransition.global.cancel};"
++								class="h-8 gap-1.5 rounded-full px-3 text-xs"
++							>
++								<XIcon class="size-3.5" />
++								<span>Cancel recording</span>
++							</Button>
++						{/if}
++
++						<button
++							type="button"
++							onclick={handlePrimaryRecordClick}
++							style="view-transition-name: {viewTransition.global.microphone};"
++							class={cn(
++								'inline-flex h-8 cursor-pointer items-center gap-2 rounded-full px-4 text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
++								isManualRecording || isVadActive
++									? 'bg-[var(--voice-accent)] text-white hover:opacity-90'
++									: 'bg-foreground text-background hover:opacity-90',
++							)}
  						>
 -					</Link>{' '}
 -					to start recording anywhere.
 -				</p>
-+							<XIcon class="size-3.5" />
-+							<span>Cancel recording</span>
-+						</Button>
-+					{/if}
-+				</div>
-+			{:else if recordingMode === 'vad'}
-+				<div class="flex flex-col items-center gap-5">
-+					<div class="relative flex items-center justify-center">
-+						{#if isVadSpeaking}
-+							<span
-+								class="pointer-events-none absolute -inset-2 animate-ping rounded-full bg-destructive/20"
-+							></span>
-+						{/if}
-+						<button
-+							type="button"
-+							onclick={() => commandCallbacks.toggleVadRecording()}
-+							aria-label={isVadActive
-+								? 'Stop voice activated session'
-+								: 'Start voice activated session'}
-+							style="view-transition-name: {viewTransition.global.microphone};"
-+							class={cn(
-+								'relative flex size-20 items-center justify-center rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
-+								isVadSpeaking
-+									? 'bg-destructive text-white ring-4 ring-destructive/20 hover:bg-destructive/90'
-+									: isVadActive
-+										? 'bg-amber-500 text-white ring-4 ring-amber-500/20 hover:bg-amber-500/90'
-+										: 'bg-primary text-primary-foreground shadow-sm ring-4 ring-primary/10 hover:bg-primary/90',
-+							)}
-+						>
-+							{#if isVadActive}
-+								<SquareIcon class="size-7 fill-current" />
-+							{:else}
-+								<AudioWaveformIcon class="size-8" />
-+							{/if}
-+						</button>
-+					</div>
-+
-+					<div class="space-y-1 text-center">
-+						<h2 class="text-base font-semibold tracking-tight">
-+							{isVadSpeaking
-+								? 'Speech detected…'
-+								: isVadActive
-+									? 'Listening for speech…'
-+									: 'Voice activated standby'}
-+						</h2>
-+						<p class="text-xs text-muted-foreground">
-+							{isVadActive
-+								? 'Speech segments are captured automatically when you pause'
-+								: 'Start listening to capture speech automatically'}
-+						</p>
-+					</div>
-+				</div>
-+			{:else if recordingMode === 'upload'}
-+				<div class="w-full max-w-xl">
-+					<FileDropZone
-+						accept="{ACCEPT_AUDIO}, {ACCEPT_VIDEO}"
-+						maxFiles={10}
-+						maxFileSize={25 * MEGABYTE}
-+						onUpload={async (files) => {
-+							if (files.length > 0) {
-+								await rpc.commands.uploadRecordings.execute({ files });
-+							}
-+						}}
-+						onFileRejected={({ file, reason }) => {
-+							rpc.notify.error.execute({
-+								title: 'File rejected',
-+								description: `${file.name}: ${reason}`,
-+							});
-+						}}
-+						class="h-44 w-full"
-+					/>
-+				</div>
- 			{/if}
+-			{/if}
 -		{:else if settings.value['recording.mode'] === 'vad'}
 -			<p class="text-foreground/75 text-center text-sm">
 -				Click the microphone or press
@@ -14512,32 +14464,7 @@ index b056c22..2394389 100644
 -						>{getShortcutDisplayLabel(
 -							settings.value['shortcuts.local.toggleVadRecording'],
 -						)}</Kbd.Root
-+		</Card.Content>
-+	</Card.Root>
-+
-+	<!-- Section 3: Latest Dictation Dual-View Card -->
-+	{#if latestRecording}
-+		<Card.Root class="gap-3 py-4 shadow-none">
-+			<div
-+				class="flex flex-wrap items-center justify-between gap-3 border-b px-5 pb-3"
-+			>
-+				<div class="flex items-center gap-2.5">
-+					<h3 class="text-sm font-semibold">Latest Dictation</h3>
-+					{#if latestRecording.timestamp}
-+						<span
-+							class="font-mono text-xs tabular-nums text-muted-foreground"
-+							data-no-translate
-+						>
-+							{formatTimestamp(latestRecording.timestamp)}
-+						</span>
-+					{/if}
-+				</div>
-+
-+				<div class="flex items-center gap-2">
-+					<Tabs.Root
-+						bind:value={activeOutputTab}
-+						class="flex items-center"
- 					>
+-					>
 -				</Link>{' '}
 -				to start a voice activated session.
 -			</p>
@@ -14551,40 +14478,39 @@ index b056c22..2394389 100644
 -					{' '}<Link
 -						tooltip="Go to global shortcut in settings"
 -						href="/settings/shortcuts/global"
-+						<Tabs.List class="h-7 p-0.5">
-+							<Tabs.Trigger
-+								value="transformed"
-+								disabled={!hasTransformedOutput}
-+								class="h-6 px-2.5 text-xs"
-+							>
-+								Transformed
-+							</Tabs.Trigger>
-+							<Tabs.Trigger value="raw" class="h-6 px-2.5 text-xs">
-+								Raw Transcript
-+							</Tabs.Trigger>
-+						</Tabs.List>
-+					</Tabs.Root>
-+
-+					<CopyButton
-+						text={activeTabText}
-+						copyFn={createCopyFn(activeTabLabel)}
-+						disabled={!activeTabText.trim()}
-+						variant="outline"
-+						size="icon"
-+						class="size-7"
-+					/>
-+
-+					<Button
-+						href="/recordings"
-+						variant="ghost"
-+						size="sm"
-+						class="h-7 gap-1 px-2 text-xs text-muted-foreground"
- 					>
+-					>
 -						<Kbd.Root
 -							>{getShortcutDisplayLabel(
 -								settings.value['shortcuts.global.toggleManualRecording'],
 -							)}</Kbd.Root
--						>
++							{#if isManualRecording || isVadActive}
++								<SquareIcon class="size-3 fill-current" />
++								<span>Stop recording</span>
++							{:else}
++								<span
++									class="size-2 rounded-full bg-[var(--voice-accent)]"
++									aria-hidden="true"
++								></span>
++								<span>Start recording</span>
++							{/if}
++						</button>
++					</div>
++				{/if}
++			</div>
++		</section>
++
++		<!-- Tier 3: Recent Activity (Featured Latest + Compact Murmure History Rows) -->
++		<section aria-label="Recent activity" class="flex flex-col gap-2.5">
++			<div class="flex flex-wrap items-center justify-between gap-2 px-1">
++				<div class="flex items-center gap-2">
++					<h2 class="text-sm font-semibold tracking-tight text-foreground">
++						Recent activity
++					</h2>
++					{#if latestRecording?.timestamp}
++						<span
++							class="font-mono text-xs tabular-nums text-muted-foreground"
++							data-no-translate
+ 						>
 -					</Link>{' '}
 -					to start recording instead.
 -				</p>
@@ -14598,56 +14524,145 @@ index b056c22..2394389 100644
 -					href="https://epicenter.so/whispering"
 -					target="_blank"
 -					rel="noopener noreferrer"
--				>
--					Get the native desktop app
--				</Link>
--			{/if}
--		</p>
--	</div>
++							{formatTimestamp(latestRecording.timestamp)}
++						</span>
++					{/if}
++				</div>
++
++				<div class="flex items-center gap-2">
++					{#if latestRecording}
++						<Tabs.Root
++							bind:value={activeOutputTab}
++							class="flex items-center"
++						>
++							<Tabs.List class="h-7 rounded-full p-0.5">
++								<Tabs.Trigger
++									value="transformed"
++									disabled={!hasTransformedOutput}
++									class="h-6 rounded-full px-2.5 text-xs"
++								>
++									Transformed
++								</Tabs.Trigger>
++								<Tabs.Trigger
++									value="raw"
++									class="h-6 rounded-full px-2.5 text-xs"
++								>
++									Raw Transcript
++								</Tabs.Trigger>
++							</Tabs.List>
++						</Tabs.Root>
++					{/if}
++
++					<Button
++						href="/recordings"
++						variant="ghost"
++						size="sm"
++						class="h-7 gap-1 rounded-full px-2.5 text-xs text-muted-foreground"
++					>
 +						<span>View all recordings</span>
 +						<ArrowUpRightIcon class="size-3.5" />
 +					</Button>
 +				</div>
 +			</div>
 +
-+			<Card.Content class="space-y-3 px-5">
-+				{#if activeOutputTab === 'transformed' && hasTransformedOutput}
-+					<TextPreviewDialog
-+						id={viewTransition.recording(latestRecording.id)
-+							.transformationOutput}
-+						title="Transformation Output"
-+						label="transformed text"
-+						text={latestTransformedText}
-+						variant="preview"
-+						disabled={!latestTransformedText.trim()}
-+					/>
-+				{:else}
-+					<TextPreviewDialog
-+						id={viewTransition.recording(latestRecording.id).transcript}
-+						title="Transcript"
-+						label="transcript"
-+						text={latestRecording.transcriptionStatus === 'TRANSCRIBING'
-+							? '...'
-+							: latestRecording.transcribedText}
-+						variant="preview"
-+						disabled={!latestRecording.transcribedText.trim()}
-+						loading={latestRecording.transcriptionStatus === 'TRANSCRIBING'}
-+					/>
-+				{/if}
++			{#if latestRecording}
++				<!-- Featured Latest Dictation Card -->
++				<div class="voice-tonal-card flex flex-col gap-3 p-4">
++					<div class="flex items-start justify-between gap-3">
++						<div class="min-w-0 flex-1">
++							{#if activeOutputTab === 'transformed' && hasTransformedOutput}
++								<TextPreviewDialog
++									id={viewTransition.recording(latestRecording.id)
++										.transformationOutput}
++									title="Transformation Output"
++									label="transformed text"
++									text={latestTransformedText}
++									variant="preview"
++									disabled={!latestTransformedText.trim()}
++								/>
++							{:else}
++								<TextPreviewDialog
++									id={viewTransition.recording(latestRecording.id).transcript}
++									title="Transcript"
++									label="transcript"
++									text={latestRecording.transcriptionStatus === 'TRANSCRIBING'
++										? '...'
++										: latestRecording.transcribedText}
++									variant="preview"
++									disabled={!latestRecording.transcribedText.trim()}
++									loading={latestRecording.transcriptionStatus === 'TRANSCRIBING'}
++								/>
++							{/if}
++						</div>
 +
-+				{#if blobUrl}
-+					<audio
-+						style="view-transition-name: {viewTransition.recording(
-+							latestRecording.id,
-+						).audio}"
-+						src={blobUrl}
-+						controls
-+						class="h-8 w-full"
-+					></audio>
++						<CopyButton
++							text={activeTabText}
++							copyFn={createCopyFn(activeTabLabel)}
++							disabled={!activeTabText.trim()}
++							variant="outline"
++							size="icon"
++							class="size-8 shrink-0 rounded-full"
++						/>
++					</div>
++
++					{#if blobUrl}
++						<audio
++							style="view-transition-name: {viewTransition.recording(
++								latestRecording.id,
++							).audio}"
++							src={blobUrl}
++							controls
++							class="h-8 w-full opacity-85"
++						></audio>
++					{/if}
++				</div>
++
++				<!-- Compact Recent History Rows (Murmure-style quick-copy feed) -->
++				{#if recentOlderRecordings.length > 0}
++					<div class="flex flex-col gap-1.5">
++						{#each recentOlderRecordings as rec (rec.id)}
++							<div
++								class="voice-tonal-pill flex items-center justify-between gap-3 px-4 py-2.5 transition-colors hover:bg-accent/35"
++							>
++								<p class="min-w-0 flex-1 truncate text-xs text-foreground/90">
++									{rec.transcribedText}
++								</p>
++								<div class="flex shrink-0 items-center gap-2">
++									{#if rec.timestamp}
++										<span
++											class="font-mono text-[11px] tabular-nums text-muted-foreground"
++											data-no-translate
++										>
++											{formatTimestamp(rec.timestamp)}
++										</span>
++									{/if}
++									<CopyButton
++										text={rec.transcribedText}
++										copyFn={createCopyFn('transcript')}
++										variant="ghost"
++										size="icon"
++										class="size-7 rounded-full"
++									/>
++								</div>
++							</div>
++						{/each}
++					</div>
 +				{/if}
-+			</Card.Content>
-+		</Card.Root>
-+	{/if}
++			{:else}
++				<div
++					class="voice-tonal-card flex flex-col items-center justify-center gap-1.5 py-9 text-center text-muted-foreground"
+ 				>
+-					Get the native desktop app
+-				</Link>
++					<MicIcon class="size-5 opacity-45" />
++					<p class="text-xs">
++						Hold your push-to-talk shortcut anywhere or click the waveform to start dictating
++					</p>
++				</div>
+ 			{/if}
+-		</p>
++		</section>
+ 	</div>
  </div>
 diff --git a/apps/whispering/src/routes/(app)/_components/AppLayout.svelte b/apps/whispering/src/routes/(app)/_components/AppLayout.svelte
 index 510e33b..428629c 100644
@@ -14836,39 +14851,137 @@ index 510e33b..428629c 100644
  <UpdateDialog />
 +<QuickCorrectDialog />
 diff --git a/apps/whispering/src/routes/(app)/_components/VerticalNav.svelte b/apps/whispering/src/routes/(app)/_components/VerticalNav.svelte
-index b64f292..4be9643 100644
+index b64f292..de729c8 100644
 --- a/apps/whispering/src/routes/(app)/_components/VerticalNav.svelte
 +++ b/apps/whispering/src/routes/(app)/_components/VerticalNav.svelte
-@@ -1,5 +1,6 @@
+@@ -1,112 +1,245 @@
  <script lang="ts">
  	import * as Sidebar from '@epicenter/ui/sidebar';
++	import ArrowUpCircleIcon from '@lucide/svelte/icons/arrow-up-circle';
 +	import BookMarkedIcon from '@lucide/svelte/icons/book-marked';
++	import CpuIcon from '@lucide/svelte/icons/cpu';
  	import HomeIcon from '@lucide/svelte/icons/house';
- 	import ListIcon from '@lucide/svelte/icons/list';
+-	import ListIcon from '@lucide/svelte/icons/list';
++	import KeyboardIcon from '@lucide/svelte/icons/keyboard';
  	import LayersIcon from '@lucide/svelte/icons/layers';
-@@ -12,7 +13,7 @@
+-	import SettingsIcon from '@lucide/svelte/icons/settings';
+-	import SunIcon from '@lucide/svelte/icons/sun';
++	import ListIcon from '@lucide/svelte/icons/list';
+ 	import MoonIcon from '@lucide/svelte/icons/moon';
+-	import LogsIcon from '@lucide/svelte/icons/scroll-text';
+-	import Minimize2Icon from '@lucide/svelte/icons/minimize-2';
++	import SlidersHorizontalIcon from '@lucide/svelte/icons/sliders-horizontal';
++	import SparklesIcon from '@lucide/svelte/icons/sparkles';
++	import SunIcon from '@lucide/svelte/icons/sun';
+ 	import Database from '@lucide/svelte/icons/database';
  	import { GithubIcon } from '$lib/components/icons';
  	import { page } from '$app/state';
  	import { toggleMode } from 'mode-watcher';
 -	import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
-+	import { desktopRpc } from '$lib/query';
- 	import { notificationLog } from '$lib/components/NotificationLog.svelte';
+-	import { notificationLog } from '$lib/components/NotificationLog.svelte';
++	import { createQuery } from '@tanstack/svelte-query';
++	import { rpc } from '$lib/query';
  	import MigrationDialog, {
  		migrationDialog,
-@@ -49,6 +50,12 @@
- 				pathname === '/transformations' ||
- 				pathname.startsWith('/transformations/'),
- 		},
-+		{
+ 	} from '$lib/components/MigrationDialog.svelte';
++	import { updaterState } from '$lib/stores/updater.svelte';
++	import { checkForUpdates } from '../_layout-utils/check-for-updates';
+ 	import { useSidebar } from '@epicenter/ui/sidebar';
+ 
++	const isDesktop = Boolean(window.__TAURI_INTERNALS__);
++
+ 	const shouldShowMigrationButton = $derived(
+-		window.__TAURI_INTERNALS__ &&
+-			(import.meta.env.DEV || migrationDialog.hasIndexedDBData),
++		isDesktop && (import.meta.env.DEV || migrationDialog.hasIndexedDBData),
+ 	);
+ 
+ 	const sidebar = useSidebar();
++	const dictionaryQuery = createQuery(() => rpc.dictionary.load.options);
++	const recordingsQuery = createQuery(() => rpc.db.recordings.getAll.options);
+ 
+-	// Navigation items
+-	const navItems = [
+-		{
+-			label: 'Home',
+-			href: '/',
+-			icon: HomeIcon,
+-			isActive: (pathname: string) => pathname === '/',
+-		},
++	const enabledDictionaryCount = $derived(
++		(dictionaryQuery.data?.entries ?? []).filter((e) => e.enabled).length,
++	);
++	const recordingsCount = $derived(recordingsQuery.data?.length ?? 0);
++
++	const shortcutsHref = isDesktop
++		? '/settings/shortcuts/global'
++		: '/settings/shortcuts/local';
++
++	function closeMobile() {
++		if (sidebar.isMobile) {
++			sidebar.setOpenMobile(false);
++		}
++	}
++
++	const personalizeItems = [
+ 		{
+-			label: 'Recordings',
+-			href: '/recordings',
+-			icon: ListIcon,
+-			isActive: (pathname: string) =>
+-				pathname === '/recordings' || pathname.startsWith('/recordings/'),
 +			label: 'Dictionary',
 +			href: '/dictionary',
 +			icon: BookMarkedIcon,
-+			isActive: (pathname: string) => pathname === '/dictionary',
++			isActive: (p: string) => p === '/dictionary',
++			badge: () => (enabledDictionaryCount > 0 ? String(enabledDictionaryCount) : null),
+ 		},
+ 		{
+ 			label: 'Transformations',
+ 			href: '/transformations',
+ 			icon: LayersIcon,
+-			isActive: (pathname: string) =>
+-				pathname === '/transformations' ||
+-				pathname.startsWith('/transformations/'),
++			isActive: (p: string) =>
++				p === '/transformations' || p.startsWith('/transformations/'),
++			badge: () => null,
 +		},
++	];
++
++	const settingsItems = [
++		{
++			label: 'Shortcuts',
++			href: shortcutsHref,
++			icon: KeyboardIcon,
++			isActive: (p: string) => p.startsWith('/settings/shortcuts'),
++		},
++		{
++			label: 'Transcription',
++			href: '/settings/transcription',
++			icon: CpuIcon,
++			isActive: (p: string) => p.startsWith('/settings/transcription'),
++		},
++		{
++			label: 'Context & Polish',
++			href: '/settings/context',
++			icon: SparklesIcon,
++			isActive: (p: string) => p.startsWith('/settings/context'),
+ 		},
  		{
  			label: 'Settings',
  			href: '/settings',
-@@ -59,35 +66,11 @@
+-			icon: SettingsIcon,
+-			isActive: (pathname: string) =>
+-				pathname === '/settings' || pathname.startsWith('/settings/'),
++			icon: SlidersHorizontalIcon,
++			isActive: (p: string) =>
++				p === '/settings' ||
++				(p.startsWith('/settings/') &&
++					!p.startsWith('/settings/shortcuts') &&
++					!p.startsWith('/settings/transcription') &&
++					!p.startsWith('/settings/context')),
+ 		},
  	];
  </script>
  
@@ -14898,18 +15011,208 @@ index b64f292..4be9643 100644
 -				</Sidebar.MenuButton>
 -			</Sidebar.MenuItem>
 -		</Sidebar.Menu>
--	</Sidebar.Header>
--
--	<Sidebar.Content>
 +<Sidebar.Root
 +	collapsible="icon"
 +	class="top-[38px]! h-[calc(100svh-38px)]!"
 +>
-+	<Sidebar.Content class="pt-1">
- 		<!-- Navigation Group -->
- 		<Sidebar.Group>
- 			<Sidebar.GroupLabel>Navigation</Sidebar.GroupLabel>
-@@ -143,7 +126,7 @@
++	<!-- Murmure-inspired centered brand header (hidden cleanly in icon-rail collapsed mode) -->
++	<Sidebar.Header
++		class="items-center justify-center border-b border-sidebar-border/80 py-2.5 group-data-[collapsible=icon]:hidden"
++	>
++		<a
++			href="/"
++			onclick={closeMobile}
++			class="flex flex-col items-center gap-1 rounded-xl px-3 py-0.5 transition-opacity hover:opacity-90"
++		>
++			<svg
++				viewBox="0 0 512 512"
++				class="size-10 shrink-0"
++				fill="none"
++				aria-hidden="true"
++			>
++				<path
++					d="M 156 32 L 356 32 C 434 32 480 78 480 156 L 480 356 C 480 434 434 480 356 480 L 156 480 C 78 480 32 434 32 356 L 32 156 C 32 78 78 32 156 32 Z"
++					fill="#DDD6CC"
++				/>
++				<path
++					d="M 156 33.25 L 356 33.25 C 433.2 33.25 478.75 78.8 478.75 156 L 478.75 356 C 478.75 433.2 433.2 478.75 356 478.75 L 156 478.75 C 78.8 478.75 33.25 433.2 33.25 356 L 33.25 156 C 33.25 78.8 78.8 33.25 156 33.25 Z"
++					stroke="#C5BDB1"
++					stroke-width="2.5"
++				/>
++				<rect x="76" y="84" width="360" height="352" rx="72" fill="#C4BCB0" />
++				<rect x="76" y="74" width="360" height="344" rx="70" fill="#FAF7F2" />
++				<g fill="#232220">
++					<circle cx="210" cy="268" r="22" />
++					<circle cx="274" cy="268" r="22" />
++					<circle cx="242" cy="323.4" r="22" />
++					<circle cx="178" cy="323.4" r="22" />
++					<circle cx="146" cy="268" r="22" />
++					<circle cx="178" cy="212.6" r="22" />
++					<circle cx="242" cy="212.6" r="22" />
++				</g>
++				<circle cx="348" cy="154" r="35" fill="#EE4B22" />
++				<rect x="220" y="384" width="72" height="10" rx="5" fill="#D5CEC2" />
++			</svg>
++			<span class="text-xs font-semibold tracking-tight text-foreground" data-no-translate>
++				voice-ime
++			</span>
++		</a>
+ 	</Sidebar.Header>
+ 
+-	<Sidebar.Content>
+-		<!-- Navigation Group -->
+-		<Sidebar.Group>
+-			<Sidebar.GroupLabel>Navigation</Sidebar.GroupLabel>
++	<Sidebar.Content class="gap-0.5 pt-1">
++		<!-- Primary: Home & Recordings -->
++		<Sidebar.Group class="py-0.5">
++			<Sidebar.GroupContent>
++				<Sidebar.Menu>
++					<Sidebar.MenuItem>
++						<Sidebar.MenuButton
++							isActive={page.url.pathname === '/'}
++							class="data-[active=true]:bg-[var(--voice-accent-soft)] data-[active=true]:text-[var(--voice-accent-ink)]"
++						>
++							{#snippet child({ props })}
++								<a href="/" {...props} onclick={closeMobile}>
++									<HomeIcon />
++									<span>Home</span>
++								</a>
++							{/snippet}
++						</Sidebar.MenuButton>
++					</Sidebar.MenuItem>
++					<Sidebar.MenuItem>
++						<Sidebar.MenuButton
++							isActive={page.url.pathname === '/recordings' ||
++								page.url.pathname.startsWith('/recordings/')}
++							class="data-[active=true]:bg-[var(--voice-accent-soft)] data-[active=true]:text-[var(--voice-accent-ink)]"
++						>
++							{#snippet child({ props })}
++								<a href="/recordings" {...props} onclick={closeMobile}>
++									<ListIcon />
++									<span>Recordings</span>
++									{#if recordingsCount > 0}
++										<span
++											class="ml-auto rounded-full bg-card px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground group-data-[collapsible=icon]:hidden"
++											data-no-translate
++										>
++											{recordingsCount}
++										</span>
++									{/if}
++								</a>
++							{/snippet}
++						</Sidebar.MenuButton>
++					</Sidebar.MenuItem>
++				</Sidebar.Menu>
++			</Sidebar.GroupContent>
++		</Sidebar.Group>
++
++		<!-- Personalize Group -->
++		<Sidebar.Group class="py-0.5">
++			<Sidebar.GroupLabel class="h-6">Personalize</Sidebar.GroupLabel>
+ 			<Sidebar.GroupContent>
+ 				<Sidebar.Menu>
+-					{#each navItems as item}
++					{#each personalizeItems as item (item.href)}
++						{@const Icon = item.icon}
++						{@const badgeText = item.badge()}
+ 						<Sidebar.MenuItem>
+-							<Sidebar.MenuButton isActive={item.isActive(page.url.pathname)}>
++							<Sidebar.MenuButton
++								isActive={item.isActive(page.url.pathname)}
++								class="data-[active=true]:bg-[var(--voice-accent-soft)] data-[active=true]:text-[var(--voice-accent-ink)]"
++							>
+ 								{#snippet child({ props })}
+-									{@const Icon = item.icon}
+-									<a
+-										href={item.href}
+-										{...props}
+-										onclick={() => {
+-											if (sidebar.isMobile) {
+-												sidebar.setOpenMobile(false);
+-											}
+-										}}
+-									>
++									<a href={item.href} {...props} onclick={closeMobile}>
++										<Icon />
++										<span>{item.label}</span>
++										{#if badgeText}
++											<span
++												class="ml-auto rounded-full bg-card px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground group-data-[collapsible=icon]:hidden"
++												data-no-translate
++											>
++												{badgeText}
++											</span>
++										{/if}
++									</a>
++								{/snippet}
++							</Sidebar.MenuButton>
++						</Sidebar.MenuItem>
++					{/each}
++				</Sidebar.Menu>
++			</Sidebar.GroupContent>
++		</Sidebar.Group>
++
++		<!-- Settings Group -->
++		<Sidebar.Group class="py-0.5">
++			<Sidebar.GroupLabel class="h-6">Settings</Sidebar.GroupLabel>
++			<Sidebar.GroupContent>
++				<Sidebar.Menu>
++					{#each settingsItems as item (item.href)}
++						{@const Icon = item.icon}
++						<Sidebar.MenuItem>
++							<Sidebar.MenuButton
++								isActive={item.isActive(page.url.pathname)}
++								class="data-[active=true]:bg-[var(--voice-accent-soft)] data-[active=true]:text-[var(--voice-accent-ink)]"
++							>
++								{#snippet child({ props })}
++									<a href={item.href} {...props} onclick={closeMobile}>
+ 										<Icon />
+ 										<span>{item.label}</span>
+ 									</a>
+@@ -119,9 +252,9 @@
+ 		</Sidebar.Group>
+ 	</Sidebar.Content>
+ 
+-	<Sidebar.Footer>
++	<Sidebar.Footer class="border-t border-sidebar-border/80 py-1.5">
+ 		<Sidebar.Menu>
+-			<!-- Toggle dark mode -->
++			<!-- Toggle dark/light theme -->
+ 			<Sidebar.MenuItem>
+ 				<Sidebar.MenuButton>
+ 					{#snippet child({ props })}
+@@ -138,12 +271,37 @@
+ 				</Sidebar.MenuButton>
+ 			</Sidebar.MenuItem>
+ 
++			<!-- Check for updates + version -->
++			{#if isDesktop}
++				<Sidebar.MenuItem>
++					<Sidebar.MenuButton>
++						{#snippet child({ props })}
++							<button
++								onclick={() => void checkForUpdates({ silent: false })}
++								{...props}
++							>
++								<ArrowUpCircleIcon />
++								<span>Check for updates</span>
++								{#if updaterState.currentVersion}
++									<span
++										class="ml-auto font-mono text-[10px] text-muted-foreground group-data-[collapsible=icon]:hidden"
++										data-no-translate
++									>
++										v{updaterState.currentVersion}
++									</span>
++								{/if}
++							</button>
++						{/snippet}
++					</Sidebar.MenuButton>
++				</Sidebar.MenuItem>
++			{/if}
++
+ 			<!-- GitHub link -->
+ 			<Sidebar.MenuItem>
  				<Sidebar.MenuButton>
  					{#snippet child({ props })}
  						<a
@@ -14918,7 +15221,33 @@ index b64f292..4be9643 100644
  							target="_blank"
  							rel="noopener noreferrer"
  							{...props}
-@@ -179,7 +162,7 @@
+@@ -155,55 +313,25 @@
+ 				</Sidebar.MenuButton>
+ 			</Sidebar.MenuItem>
+ 
+-			<!-- Notification History -->
+-			<Sidebar.MenuItem>
+-				<Sidebar.MenuButton>
+-					{#snippet child({ props })}
+-						<button onclick={() => (notificationLog.isOpen = true)} {...props}>
+-							<LogsIcon />
+-							<span>Notifications</span>
+-						</button>
+-					{/snippet}
+-				</Sidebar.MenuButton>
+-			</Sidebar.MenuItem>
+-
+-			<!-- Database Migration (desktop only, when data exists) -->
++			<!-- Database Migration (desktop only, when legacy data exists) -->
+ 			{#if shouldShowMigrationButton}
+ 				<Sidebar.MenuItem>
+ 					<MigrationDialog>
+ 						{#snippet trigger({ props })}
+ 							<button
+ 								{...props}
+-								class="group/menu-button relative flex w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-sm outline-none ring-sidebar-ring transition-[width,height,padding] hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground data-[state=open]:hover:bg-sidebar-accent data-[state=open]:hover:text-sidebar-accent-foreground group-data-[collapsible=icon]:!size-8 group-data-[collapsible=icon]:!p-2 [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0"
++								class="group/menu-button relative flex w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-sm outline-none ring-sidebar-ring transition-[width,height,padding] hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 group-data-[collapsible=icon]:!size-8 group-data-[collapsible=icon]:!p-2 [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0"
+ 							>
  								<Database />
  								<span>Database Migration</span>
  								<span
@@ -14927,28 +15256,30 @@ index b64f292..4be9643 100644
  								></span>
  							</button>
  						{/snippet}
-@@ -187,18 +170,14 @@
+ 					</MigrationDialog>
  				</Sidebar.MenuItem>
  			{/if}
- 
+-
 -			<!-- Minimize (desktop only) -->
-+			<!-- Hide to Tray (desktop only) -->
- 			{#if window.__TAURI_INTERNALS__}
- 				<Sidebar.MenuItem>
- 					<Sidebar.MenuButton>
- 						{#snippet child({ props })}
+-			{#if window.__TAURI_INTERNALS__}
+-				<Sidebar.MenuItem>
+-					<Sidebar.MenuButton>
+-						{#snippet child({ props })}
 -							<button
 -								onclick={() =>
 -									getCurrentWindow().setSize(new LogicalSize(72, 84))}
 -								{...props}
 -							>
-+							<button {...props} onclick={desktopRpc.mainWindow.hide} title="Hide to Tray">
- 								<Minimize2Icon />
+-								<Minimize2Icon />
 -								<span>Minimize</span>
-+								<span>Hide to Tray</span>
- 							</button>
- 						{/snippet}
- 					</Sidebar.MenuButton>
+-							</button>
+-						{/snippet}
+-					</Sidebar.MenuButton>
+-				</Sidebar.MenuItem>
+-			{/if}
+ 		</Sidebar.Menu>
+ 	</Sidebar.Footer>
+ 
 diff --git a/apps/whispering/src/routes/(app)/_layout-utils/check-for-updates.ts b/apps/whispering/src/routes/(app)/_layout-utils/check-for-updates.ts
 index dc67a06..b8082be 100644
 --- a/apps/whispering/src/routes/(app)/_layout-utils/check-for-updates.ts
@@ -15285,10 +15616,10 @@ index 1735076..93e5863 100644
 +	};
  }
 diff --git a/apps/whispering/src/routes/+layout.svelte b/apps/whispering/src/routes/+layout.svelte
-index 22ecb7d..7a9ab53 100644
+index 22ecb7d..951f29d 100644
 --- a/apps/whispering/src/routes/+layout.svelte
 +++ b/apps/whispering/src/routes/+layout.svelte
-@@ -1,6 +1,8 @@
+@@ -1,15 +1,29 @@
  <script lang="ts">
  	import { onNavigate } from '$app/navigation';
 +	import { installZhCnTranslator } from '$lib/i18n/zh-cn';
@@ -15297,7 +15628,10 @@ index 22ecb7d..7a9ab53 100644
  	import { QueryClientProvider } from '@tanstack/svelte-query';
  	import { SvelteQueryDevtools } from '@tanstack/svelte-query-devtools';
  	import { ModeWatcher, mode } from 'mode-watcher';
-@@ -10,6 +12,17 @@
+ 	import { Toaster, type ToasterProps } from 'svelte-sonner';
+ 	import '@epicenter/ui/app.css';
++	import '$lib/styles/voice-ime-theme.css';
+ 	import * as Tooltip from '@epicenter/ui/tooltip';
  
  	let { children } = $props();
  
@@ -15315,7 +15649,7 @@ index 22ecb7d..7a9ab53 100644
  	const TOASTER_SETTINGS = {
  		position: 'bottom-right',
  		richColors: true,
-@@ -42,20 +55,24 @@
+@@ -42,20 +56,24 @@
  	<title>Whispering</title>
  </svelte:head>
  

@@ -42,6 +42,8 @@
 	--voice-dict-auto-bg: #f3efe8;
 	--voice-dict-auto: #24826d;
 	--voice-dict-learned: #c07215;
+	--voice-segment-track: #ddd5c9;
+	--voice-segment-active: #ffffff;
 	--voice-home-glow: linear-gradient(
 		180deg,
 		rgba(238, 75, 34, 0) 0%,
@@ -87,6 +89,8 @@
 	--voice-dict-auto-bg: #201e1d;
 	--voice-dict-auto: #34d399;
 	--voice-dict-learned: #f59e0b;
+	--voice-segment-track: #11100f;
+	--voice-segment-active: #383431;
 	--voice-home-glow: linear-gradient(
 		180deg,
 		rgba(255, 91, 46, 0) 0%,

@@ -37,7 +37,11 @@
 	--voice-accent: #ee4b22;
 	--voice-accent-soft: rgba(238, 75, 34, 0.12);
 	--voice-accent-ink: #c63714;
+	--voice-card-bright: #fdfbf8;
 	--voice-surface-low: #f3efe8;
+	--voice-dict-auto-bg: #f3efe8;
+	--voice-dict-auto: #24826d;
+	--voice-dict-learned: #c07215;
 	--voice-home-glow: linear-gradient(
 		180deg,
 		rgba(238, 75, 34, 0) 0%,
@@ -78,7 +82,11 @@
 	--voice-accent: #ff5b2e;
 	--voice-accent-soft: rgba(255, 91, 46, 0.16);
 	--voice-accent-ink: #ff8b68;
+	--voice-card-bright: #2b2826;
 	--voice-surface-low: #2b2826;
+	--voice-dict-auto-bg: #201e1d;
+	--voice-dict-auto: #34d399;
+	--voice-dict-learned: #f59e0b;
 	--voice-home-glow: linear-gradient(
 		180deg,
 		rgba(255, 91, 46, 0) 0%,

@@ -1,7 +1,10 @@
 <script module lang="ts">
-	import type {
-		HotwordCategory,
-		HotwordEntry,
+	import {
+		isAutomaticSource,
+		isHistoryAutoSource,
+		type HotwordCategory,
+		type HotwordEntry,
+		type HotwordSource,
 	} from '$lib/services/isomorphic/dictionary/schema';
 	export const categories: Record<HotwordCategory, string> = {
 		general: 'General',
@@ -10,6 +13,26 @@
 		product: 'Product',
 		correction: 'Correction',
 	};
+
+	export type SourceClassification = {
+		bucket: 'manual' | 'history' | 'learned';
+		label: 'Manual entry' | 'History' | 'Edit-learned' | 'Agent';
+	};
+
+	export function classifyEntrySource(
+		source: HotwordSource,
+	): SourceClassification {
+		if (!isAutomaticSource(source)) {
+			return { bucket: 'manual', label: 'Manual entry' };
+		}
+		if (isHistoryAutoSource(source)) {
+			return { bucket: 'history', label: 'History' };
+		}
+		if (source === 'user_edit') {
+			return { bucket: 'learned', label: 'Edit-learned' };
+		}
+		return { bucket: 'learned', label: 'Agent' };
+	}
 </script>
 
 <script lang="ts">
@@ -32,7 +55,13 @@
 	let enabled = $state(initial?.enabled ?? true);
 	let pinned = $state(initial?.pinned ?? false);
 	let saving = $state(false);
+	let mutatingAutoApply = $state(false);
+	let aliasSwitchReset = $state(0);
 	let error = $state('');
+
+	const sourceInfo = $derived(
+		entry ? classifyEntrySource(entry.source) : null,
+	);
 
 	const categoryOptions = Object.entries(categories) as Array<
 		[HotwordCategory, string]
@@ -45,18 +74,52 @@
 	}
 
 	async function toggleAliasAutoApply(alias: string, checked: boolean) {
-		if (!entry) return;
+		if (!entry || saving || mutatingAutoApply) return;
+		error = '';
+		mutatingAutoApply = true;
 		const res = await rpc.dictionary.setAliasAutoApply.execute({
 			entryId: entry.id,
 			alias,
 			autoApply: checked,
 		});
-		if (res.error) error = 'Could not save this term.';
+		mutatingAutoApply = false;
+		if (res.error) {
+			error = 'Could not save this term.';
+			aliasSwitchReset += 1;
+			void rpc.notify.error.execute({
+				title: 'Dictionary task failed',
+				description: error,
+			});
+			return;
+		}
+		if (checked) {
+			enabled = true;
+		}
+	}
+
+	async function disableAllAutoApply() {
+		if (!entry || saving || mutatingAutoApply) return;
+		error = '';
+		mutatingAutoApply = true;
+		const res = await rpc.dictionary.disableEntryAutoApply.execute(entry.id);
+		mutatingAutoApply = false;
+		if (res.error) {
+			error = 'Could not save this term.';
+			void rpc.notify.error.execute({
+				title: 'Dictionary task failed',
+				description: error,
+			});
+			return;
+		}
+		void rpc.notify.success.execute({
+			title: 'Dictionary',
+			description: 'Auto-apply disabled.',
+		});
 	}
 
 	async function save(event: SubmitEvent) {
 		event.preventDefault();
-		if (saving || !term.trim()) return;
+		if (saving || mutatingAutoApply || !term.trim()) return;
 		error = '';
 		saving = true;
 		const fields = {
@@ -148,6 +211,44 @@
 
 		{#if entry}
 			<div class="space-y-3 rounded-xl border border-border bg-[var(--voice-surface-low)]/60 p-3">
+				<div class="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-2.5 text-xs text-muted-foreground">
+					<div class="flex flex-wrap items-center gap-1.5">
+						<span>Source</span>
+						{#if sourceInfo}
+							<span class="font-medium text-foreground">
+								<span>{sourceInfo.label}</span>
+								{#if sourceInfo.bucket === 'history'}
+									<span data-no-translate class="ml-0.5 font-mono">
+										{Math.round(entry.confidence * 100)}%
+									</span>
+								{/if}
+							</span>
+						{/if}
+						<span data-no-translate>·</span>
+						<span>
+							<span>Hits</span>
+							<span data-no-translate class="ml-0.5 font-mono text-foreground">{entry.hitCount}</span>
+						</span>
+						{#if entry.staleCandidate}
+							<Badge variant="outline" class="h-5 rounded-full px-2 text-[10.5px] font-normal">
+								Stale
+							</Badge>
+						{/if}
+					</div>
+					{#if entry.autoApply}
+						<Button
+							type="button"
+							size="sm"
+							variant="ghost"
+							disabled={saving || mutatingAutoApply}
+							class="h-6 rounded-md px-2 text-xs text-[var(--voice-accent-ink)] hover:bg-[var(--voice-accent-soft)]"
+							onclick={() => void disableAllAutoApply()}
+						>
+							Disable auto-apply
+						</Button>
+					{/if}
+				</div>
+
 				<div class="flex flex-wrap items-center justify-between gap-3">
 					<div class="flex flex-wrap items-center gap-5">
 						<label class="flex items-center gap-2 text-xs font-medium">
@@ -197,12 +298,15 @@
 										</Badge>
 									{/if}
 								</div>
-								<Switch
-									checked={Boolean(ev?.autoApply && ev.rejections === 0)}
-									aria-label={`Auto-apply ${alias}`}
-									onCheckedChange={(checked) =>
-										void toggleAliasAutoApply(alias, checked)}
-								/>
+								{#key `${alias}:${aliasSwitchReset}`}
+									<Switch
+										disabled={saving || mutatingAutoApply}
+										checked={Boolean(ev?.autoApply && ev.rejections === 0)}
+										aria-label={`Auto-apply ${alias}`}
+										onCheckedChange={(checked) =>
+											void toggleAliasAutoApply(alias, checked)}
+									/>
+								{/key}
 							</div>
 						{/each}
 					</div>
@@ -223,7 +327,7 @@
 		{/if}
 		<Button
 			type="submit"
-			disabled={saving || !term.trim()}
+			disabled={saving || mutatingAutoApply || !term.trim()}
 			class="min-w-[116px] rounded-xl px-4 font-semibold"
 		>
 			{entry ? 'Save' : 'Add term'}

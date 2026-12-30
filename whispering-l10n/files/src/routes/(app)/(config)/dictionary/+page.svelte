@@ -1,35 +1,44 @@
 <script lang="ts">
-	import { Badge } from '@epicenter/ui/badge';
 	import { Button } from '@epicenter/ui/button';
 	import * as Dialog from '@epicenter/ui/dialog';
 	import * as DropdownMenu from '@epicenter/ui/dropdown-menu';
-	import { Input } from '@epicenter/ui/input';
 	import { Link } from '@epicenter/ui/link';
 	import { Spinner } from '@epicenter/ui/spinner';
-	import { Switch } from '@epicenter/ui/switch';
+	import { cn } from '@epicenter/ui/utils';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
-	import Pencil from '@lucide/svelte/icons/pencil';
-	import Pin from '@lucide/svelte/icons/pin';
+	import ChevronUpIcon from '@lucide/svelte/icons/chevron-up';
+	import PauseIcon from '@lucide/svelte/icons/pause';
+	import PinIcon from '@lucide/svelte/icons/pin';
+	import PlayIcon from '@lucide/svelte/icons/play';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import SlidersHorizontalIcon from '@lucide/svelte/icons/sliders-horizontal';
 	import SparklesIcon from '@lucide/svelte/icons/sparkles';
-	import Trash from '@lucide/svelte/icons/trash-2';
+	import TrashIcon from '@lucide/svelte/icons/trash-2';
+	import XIcon from '@lucide/svelte/icons/x';
 	import { createQuery } from '@tanstack/svelte-query';
+	import { tick } from 'svelte';
 	import { confirmationDialog } from '$lib/components/ConfirmationDialog.svelte';
 	import OpenFolderButton from '$lib/components/OpenFolderButton.svelte';
 	import { PATHS } from '$lib/constants/paths';
 	import { rpc } from '$lib/query';
 	import {
 		isAutomaticSource,
-		isHistoryAutoSource,
 		normalize,
 		type HotwordEntry,
 	} from '$lib/services/isomorphic/dictionary/schema';
 	import { lastDictation } from '$lib/stores/last-dictation.svelte';
 	import DictionarySettings from './DictionarySettings.svelte';
-	import EntryForm, { categories } from './EntryForm.svelte';
+	import EntryForm, { classifyEntrySource } from './EntryForm.svelte';
 	import LearningActivityStrip from './LearningActivityStrip.svelte';
+
+	type DictionaryFilter =
+		| 'All'
+		| 'Manual'
+		| 'Auto-added'
+		| 'Auto-apply'
+		| 'Disabled'
+		| 'Stale';
 
 	const api = rpc.dictionary;
 	const store = createQuery(() => api.load.options);
@@ -44,6 +53,7 @@
 	const automaticCount = $derived(
 		entries.filter((e) => isAutomaticSource(e.source)).length,
 	);
+	const manualCount = $derived(entries.length - automaticCount);
 	const autoApplyCount = $derived(entries.filter((e) => e.autoApply).length);
 	const staleCount = $derived(entries.filter((e) => e.staleCandidate).length);
 	const hasAutoApply = $derived(autoApplyCount > 0);
@@ -51,47 +61,133 @@
 	const byTerm = $derived(new Map(entries.map((e) => [normalize(e.term), e])));
 
 	let search = $state('');
-	let filter = $state('All');
+	let searchOpen = $state(false);
+	let searchInputEl = $state<HTMLInputElement | null>(null);
+	let searchTriggerEl = $state<HTMLButtonElement | null>(null);
+	let filter = $state<DictionaryFilter>('All');
+	let summaryExpanded = $state(false);
+	let lastSummaryRanAt = $state<string | null>(null);
 	let addOpen = $state(false);
-	let editing = $state<HotwordEntry>();
+	let editingId = $state<string | null>(null);
 	let settingsOpen = $state(false);
 	let busy = $state(false);
 	let notice = $state('');
 
-	const filterTabs = $derived([
-		{ key: 'All', count: entries.length },
-		{ key: 'Enabled', count: enabledCount },
-		{ key: 'Auto-added', count: automaticCount },
-		...(hasAutoApply ? [{ key: 'Auto-apply', count: autoApplyCount }] : []),
-		{ key: 'Disabled', count: disabledCount },
-		...(stale ? [{ key: 'Stale', count: staleCount }] : []),
+	const editing = $derived(
+		editingId ? entries.find((e) => e.id === editingId) : undefined,
+	);
+
+	const hasSummaryChanges = $derived(
+		Boolean(
+			summary &&
+				(summary.addedTerms.length > 0 || summary.updatedTerms.length > 0),
+		),
+	);
+
+	const isSearchExpanded = $derived(searchOpen || search.trim().length > 0);
+
+	const filterTabs = $derived<
+		Array<{ key: DictionaryFilter; label: string; count: number }>
+	>([
+		{ key: 'All', label: 'All', count: entries.length },
+		{ key: 'Manual', label: 'Manual entry', count: manualCount },
+		{ key: 'Auto-added', label: 'Auto-added', count: automaticCount },
+		...(hasAutoApply
+			? [{ key: 'Auto-apply' as const, label: 'Auto-apply', count: autoApplyCount }]
+			: []),
+		...(disabledCount > 0
+			? [{ key: 'Disabled' as const, label: 'Disabled', count: disabledCount }]
+			: []),
+		...(stale
+			? [{ key: 'Stale' as const, label: 'Stale', count: staleCount }]
+			: []),
 	]);
 
 	$effect(() => {
-		if ((!stale && filter === 'Stale') || (!hasAutoApply && filter === 'Auto-apply')) {
+		if (
+			(!stale && filter === 'Stale') ||
+			(!hasAutoApply && filter === 'Auto-apply') ||
+			(disabledCount === 0 && filter === 'Disabled')
+		) {
 			filter = 'All';
+		}
+	});
+
+	$effect(() => {
+		if (editingId && !editing) {
+			editingId = null;
+		}
+	});
+
+	$effect(() => {
+		const ranAt = summary?.ranAt ?? null;
+		if (ranAt !== lastSummaryRanAt) {
+			lastSummaryRanAt = ranAt;
+			summaryExpanded = false;
+		} else if (!hasSummaryChanges && summaryExpanded) {
+			summaryExpanded = false;
 		}
 	});
 
 	const visible = $derived(
 		entries
 			.filter((e) => {
-				if (filter === 'Enabled' && !e.enabled) return false;
-				if (filter === 'Disabled' && e.enabled) return false;
+				if (filter === 'Manual' && isAutomaticSource(e.source)) return false;
 				if (filter === 'Auto-added' && !isAutomaticSource(e.source))
 					return false;
+				if (filter === 'Disabled' && e.enabled) return false;
 				if (filter === 'Auto-apply' && !e.autoApply) return false;
 				if (filter === 'Stale' && stale && !e.staleCandidate) return false;
+				const q = normalize(search);
+				if (!q) return true;
 				return [e.term, ...e.aliases, e.note].some((s) =>
-					normalize(s).includes(normalize(search)),
+					normalize(s).includes(q),
 				);
 			})
 			.sort(
 				(a, b) =>
+					Number(b.enabled) - Number(a.enabled) ||
 					Number(b.pinned) - Number(a.pinned) ||
 					b.createdAt.localeCompare(a.createdAt),
 			),
 	);
+
+	async function openSearch() {
+		searchOpen = true;
+		await tick();
+		searchInputEl?.focus();
+	}
+
+	async function closeSearchAndRestoreFocus() {
+		search = '';
+		searchOpen = false;
+		await tick();
+		searchTriggerEl?.focus();
+	}
+
+	function clearSearchKeepFocus() {
+		search = '';
+		searchOpen = true;
+		searchInputEl?.focus();
+	}
+
+	function sourceRailClass(entry: HotwordEntry): string {
+		if (!entry.enabled) return 'bg-muted-foreground/35';
+		const { bucket } = classifyEntrySource(entry.source);
+		if (bucket === 'manual') return 'bg-foreground/75';
+		if (bucket === 'history') return 'bg-[var(--voice-dict-auto)]';
+		return 'bg-[var(--voice-dict-learned)]';
+	}
+
+	function tileSurfaceClass(entry: HotwordEntry): string {
+		if (!entry.enabled) {
+			return 'border-dashed border-border bg-transparent text-muted-foreground hover:border-foreground/20';
+		}
+		if (classifyEntrySource(entry.source).bucket === 'manual') {
+			return 'border-border bg-[var(--voice-card-bright)] text-foreground hover:border-foreground/20';
+		}
+		return 'border-border bg-[var(--voice-dict-auto-bg)] text-foreground hover:border-foreground/20 hover:bg-card';
+	}
 
 	async function run(action: 'incremental' | 'recent' | 'consolidate') {
 		busy = true;
@@ -111,8 +207,6 @@
 	async function change(job: Promise<{ error: unknown }>, success = '') {
 		const result = await job;
 		notice = result.error ? 'Could not update the dictionary.' : success;
-		if (!stale && filter === 'Stale') filter = 'All';
-		if (!hasAutoApply && filter === 'Auto-apply') filter = 'All';
 		if (result.error)
 			void rpc.notify.error.execute({
 				title: 'Dictionary task failed',
@@ -154,55 +248,65 @@
 
 {#snippet changedTerms(label: string, terms: string[])}
 	{#if terms.length}
-		<div class="flex flex-wrap items-center gap-2">
+		<div class="flex flex-wrap items-center gap-1.5">
 			<span class="font-medium text-foreground">{label}</span>
 			{#each terms as term}
 				{@const entry = byTerm.get(normalize(term))}
 				{#if entry}
-					<div class="flex items-center gap-1 rounded-lg border border-border bg-background px-2 py-0.5">
+					<div class="flex items-center gap-1 rounded-md border border-border bg-card px-2 py-0.5">
 						<button
+							type="button"
 							data-no-translate
-							class="max-w-48 truncate underline underline-offset-2"
+							class="max-w-44 truncate underline underline-offset-2"
 							onclick={() => {
 								search = term;
+								searchOpen = true;
 								filter = 'All';
-							}}>{term}</button
+								summaryExpanded = false;
+							}}
 						>
+							{term}
+						</button>
 						{#if entry.enabled}
 							<Button
+								type="button"
 								variant="ghost"
 								size="sm"
-								class="h-6 px-1.5 text-xs"
+								class="h-5 px-1.5 text-[11px]"
 								onclick={() => change(api.toggleEntry.execute(entry.id))}
-								>Disable</Button
 							>
+								Disable
+							</Button>
 						{:else}
-							<span class="text-muted-foreground">Disabled</span>
+							<span class="text-[11px] text-muted-foreground">Disabled</span>
 						{/if}
 						{#if isAutomaticSource(entry.source)}
 							<Button
+								type="button"
 								size="icon-xs"
 								variant="ghost"
 								aria-label="Delete and block"
 								title="Delete and block"
-								onclick={() => remove(entry)}><Trash class="size-3" /></Button
+								onclick={() => remove(entry)}
 							>
+								<TrashIcon class="size-3" />
+							</Button>
 						{/if}
 					</div>
 				{:else}
-					<span data-no-translate class="text-muted-foreground line-through"
-						>{term}</span
-					>
+					<span data-no-translate class="text-muted-foreground line-through">
+						{term}
+					</span>
 				{/if}
 			{/each}
 		</div>
 	{/if}
 {/snippet}
 
-<main class="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-5 px-4 pb-10 pt-2 sm:px-6">
-	<!-- Page Header: Scheme 3 clean action bar with elongated Add Term CTA on far right -->
+<main class="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 px-4 pb-10 pt-2 sm:px-6">
+	<!-- Page Header -->
 	<header class="flex flex-wrap items-end justify-between gap-3">
-		<div class="space-y-1">
+		<div class="space-y-0.5">
 			<div class="flex items-center gap-2">
 				<h1 class="text-2xl font-bold tracking-tight text-foreground">
 					Dictionary
@@ -211,18 +315,26 @@
 					getFolderPath={PATHS.DB.DICTIONARY}
 					tooltipText="Open dictionary folder"
 				/>
+				{#if store.data}
+					<span
+						data-no-translate
+						class="ml-1 font-mono text-xs tabular-nums text-muted-foreground"
+					>
+						{enabledCount}/{entries.length}
+					</span>
+				{/if}
 			</div>
 			<p class="text-xs text-muted-foreground">
-				Help transformations recognize names, technical terms and common
-				mishearings.
+				Click a term to edit; hover for quick actions.
 			</p>
 		</div>
 
 		<div class="flex flex-wrap items-center gap-2">
 			<Button
+				type="button"
 				variant="outline"
 				size="sm"
-				class="rounded-xl"
+				class="h-8 rounded-lg text-xs"
 				onclick={() => lastDictation.openQuickCorrect()}
 				title={lastDictation.current?.deliveredText ??
 					'Manually teach a correction'}
@@ -235,10 +347,11 @@
 					{#snippet child({ props })}
 						<Button
 							{...props}
+							type="button"
 							variant="outline"
 							size="sm"
 							disabled={busy || !store.data}
-							class="gap-1.5 rounded-xl"
+							class="h-8 gap-1.5 rounded-lg text-xs"
 						>
 							{#if busy}
 								<Spinner class="size-3.5" />
@@ -271,14 +384,16 @@
 			</DropdownMenu.Root>
 
 			<Button
+				type="button"
 				variant="outline"
-				size="sm"
-				class="gap-1.5 rounded-xl"
+				size="icon-sm"
+				class="size-8 rounded-lg text-muted-foreground hover:text-foreground"
 				disabled={!store.data}
+				title="Dictionary settings"
+				aria-label="Dictionary settings"
 				onclick={() => (settingsOpen = true)}
 			>
 				<SlidersHorizontalIcon class="size-3.5" />
-				<span>Settings</span>
 			</Button>
 
 			<Button
@@ -286,75 +401,123 @@
 				size="sm"
 				disabled={!store.data}
 				onclick={() => (addOpen = true)}
-				class="min-w-[126px] rounded-xl px-4 font-semibold"
+				class="h-8 min-w-[116px] rounded-lg px-3.5 text-xs font-semibold"
 			>
-				<PlusIcon class="size-4" />
+				<PlusIcon class="size-3.5" />
 				<span>Add term</span>
 			</Button>
 		</div>
 	</header>
 
 	{#if store.isError || extractorState.isError}
-		<p role="alert" class="rounded-2xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+		<p
+			role="alert"
+			class="rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive"
+		>
 			Could not load the dictionary.
 		</p>
 	{:else if store.data}
 		{#if busy}
 			<div
 				role="status"
-				class="flex items-center gap-2 rounded-2xl border border-border bg-card px-4 py-2.5 text-xs text-muted-foreground"
+				class="flex items-center gap-2 rounded-xl border border-border bg-card px-3.5 py-2 text-xs text-muted-foreground"
 			>
 				<Spinner class="size-3.5" />
 				<span>Updating dictionary…</span>
 			</div>
 		{/if}
 
+		<!-- Slim Collapsible Last Extraction / Consolidation Strip -->
 		{#if summary}
 			<section
 				class={summary.error
-					? 'space-y-2 rounded-2xl border border-destructive/25 bg-destructive/5 px-4 py-3 text-xs'
-					: 'space-y-2 rounded-2xl border border-border bg-card px-4 py-3 text-xs'}
+					? 'overflow-hidden rounded-xl border border-destructive/25 bg-destructive/5 text-xs'
+					: 'overflow-hidden rounded-xl border border-border bg-card text-xs'}
 				aria-live="polite"
 			>
-				<div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-					<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
-						<strong class="text-foreground">
+				<div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2">
+					<div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-muted-foreground">
+						<strong class="font-semibold text-foreground">
 							{summary.type === 'extract'
 								? 'Last extraction'
 								: 'Last consolidation'}
 						</strong>
-						<time datetime={summary.ranAt} data-no-translate>
+						<time datetime={summary.ranAt} data-no-translate class="font-mono text-[11px]">
 							{new Date(summary.ranAt).toLocaleString()}
 						</time>
-						<div>
+						<span data-no-translate class="opacity-40">·</span>
+						<span>
 							<span>Scanned</span>
-							<span data-no-translate class="font-mono">{summary.scannedCount}</span>
-						</div>
-						{#if summary.type === 'consolidate'}
-							<div>
+							<span data-no-translate class="ml-0.5 font-mono text-foreground">{summary.scannedCount}</span>
+						</span>
+						{#if summary.type === 'extract'}
+							{#if summary.addedTerms.length > 0}
+								<span data-no-translate class="opacity-40">·</span>
+								<span>
+									<span>Added</span>
+									<span data-no-translate class="ml-0.5 font-mono font-semibold text-foreground">{summary.addedTerms.length}</span>
+								</span>
+							{/if}
+							{#if summary.updatedTerms.length > 0}
+								<span data-no-translate class="opacity-40">·</span>
+								<span>
+									<span>Updated</span>
+									<span data-no-translate class="ml-0.5 font-mono font-semibold text-foreground">{summary.updatedTerms.length}</span>
+								</span>
+							{/if}
+						{:else}
+							<span data-no-translate class="opacity-40">·</span>
+							<span>
 								<span>Merged</span>
-								<span data-no-translate class="font-mono">{summary.mergedCount}</span>
-							</div>
-							<div>
+								<span data-no-translate class="ml-0.5 font-mono text-foreground">{summary.mergedCount}</span>
+							</span>
+							<span data-no-translate class="opacity-40">·</span>
+							<span>
 								<span>Flagged stale</span>
-								<span data-no-translate class="font-mono">{summary.flaggedStaleCount}</span>
-							</div>
+								<span data-no-translate class="ml-0.5 font-mono text-foreground">{summary.flaggedStaleCount}</span>
+							</span>
 						{/if}
 					</div>
-					{#if summary.error}
-						<Link
-							href="/settings/api-keys"
-							class="shrink-0 font-medium underline underline-offset-4"
-						>
-							Open API Configuration →
-						</Link>
-					{/if}
+
+					<div class="flex items-center gap-2">
+						{#if summary.error}
+							<Link
+								href="/settings/api-keys"
+								class="shrink-0 font-medium underline underline-offset-4"
+							>
+								Open API Configuration →
+							</Link>
+						{/if}
+						{#if hasSummaryChanges}
+							<button
+								type="button"
+								aria-expanded={summaryExpanded}
+								onclick={() => (summaryExpanded = !summaryExpanded)}
+								class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11.5px] font-semibold text-foreground transition-colors hover:bg-accent/70"
+							>
+								<span>{summaryExpanded ? 'Collapse' : 'Review changes'}</span>
+								{#if summaryExpanded}
+									<ChevronUpIcon class="size-3.5 text-muted-foreground" />
+								{:else}
+									<ChevronDownIcon class="size-3.5 text-muted-foreground" />
+								{/if}
+							</button>
+						{/if}
+					</div>
 				</div>
+
 				{#if summary.error}
-					<p class="font-medium text-destructive">{summary.error}</p>
+					<p class="border-t border-destructive/20 px-3.5 py-2 font-medium text-destructive">
+						{summary.error}
+					</p>
 				{/if}
-				{@render changedTerms('Added', summary.addedTerms)}
-				{@render changedTerms('Updated', summary.updatedTerms)}
+
+				{#if summaryExpanded && hasSummaryChanges}
+					<div class="space-y-2 border-t border-border bg-[var(--voice-surface-low)]/75 px-3.5 py-2.5">
+						{@render changedTerms('Added', summary.addedTerms)}
+						{@render changedTerms('Updated', summary.updatedTerms)}
+					</div>
+				{/if}
 			</section>
 		{/if}
 
@@ -367,212 +530,262 @@
 			<p class="text-xs text-muted-foreground" role="status">{notice}</p>
 		{/if}
 
-		<!-- Unified Term List Card: Search + Stats Merged into Filter Pills -->
-		<section class="overflow-hidden rounded-2xl border border-border bg-card">
-			<div class="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-[var(--voice-surface-low)]/75 px-4 py-3">
-				<div class="relative min-w-48 flex-1 sm:max-w-xs">
-					<SearchIcon
-						class="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
-					/>
-					<Input
-						class="h-8 rounded-xl bg-card pl-8 text-xs"
-						type="search"
-						bind:value={search}
-						aria-label="Search dictionary"
-						placeholder="Search terms, aliases or notes"
-					/>
-				</div>
-
-				<div class="flex flex-wrap items-center gap-1">
-					{#each filterTabs as tab (tab.key)}
-						{@const active = filter === tab.key}
-						<button
-							type="button"
-							aria-pressed={active}
-							onclick={() => (filter = tab.key)}
-							class={active
-								? 'inline-flex items-center gap-1.5 rounded-full bg-card px-3 py-1 text-xs font-semibold text-foreground shadow-2xs ring-1 ring-border/70 transition-colors'
-								: 'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-card/60 hover:text-foreground'}
+		<!-- Architectural Underline Filter Tabs + Source Legend + Expandable Search -->
+		<div class="flex flex-wrap items-center justify-between gap-3 border-b border-border">
+			<div class="flex flex-wrap items-center gap-5">
+				{#each filterTabs as tab (tab.key)}
+					{@const active = filter === tab.key}
+					<button
+						type="button"
+						aria-pressed={active}
+						onclick={() => (filter = tab.key)}
+						class={cn(
+							'relative inline-flex items-center gap-1.5 pb-2.5 pt-1 text-[13px] transition-colors',
+							active
+								? 'font-semibold text-foreground'
+								: 'font-medium text-muted-foreground hover:text-foreground',
+						)}
+					>
+						<span>{tab.label}</span>
+						<span
+							data-no-translate
+							class="font-mono text-[11px] tabular-nums opacity-70"
 						>
-							<span>{tab.key}</span>
+							{tab.count}
+						</span>
+						{#if active}
 							<span
-								data-no-translate
-								class="font-mono text-[10.5px] tabular-nums opacity-75"
-							>
-								{tab.count}
-							</span>
-						</button>
-					{/each}
-				</div>
+								aria-hidden="true"
+								class="absolute inset-x-0 -bottom-px h-0.5 rounded-t-full bg-primary"
+							></span>
+						{/if}
+					</button>
+				{/each}
 			</div>
 
-			<ul class="divide-y divide-border">
-				{#each visible as entry (entry.id)}
-					<li class="flex items-center gap-2.5 px-4 py-3 text-sm transition-colors hover:bg-[var(--voice-surface-low)]/45 sm:gap-3">
-						<Switch
-							checked={entry.enabled}
-							aria-label={entry.enabled ? 'Disable term' : 'Enable term'}
-							onCheckedChange={() => change(api.toggleEntry.execute(entry.id))}
-						/>
-						<Button
-							variant="ghost"
-							size="icon-sm"
-							aria-pressed={entry.pinned}
-							title={entry.pinned ? 'Unpin term' : 'Pin term'}
-							aria-label={entry.pinned ? 'Unpin term' : 'Pin term'}
-							onclick={() => change(api.togglePin.execute(entry.id))}
-							class="size-7 rounded-lg"
+			<div class="flex items-center gap-3 pb-1.5">
+				<!-- Quiet Scheme B Rail Legend -->
+				<div
+					class="hidden items-center gap-3 text-[11px] text-muted-foreground lg:flex"
+					aria-hidden="true"
+				>
+					<span class="inline-flex items-center gap-1.5">
+						<span class="h-3 w-[2.5px] rounded-full bg-foreground/75"></span>
+						<span>Manual entry</span>
+					</span>
+					<span class="inline-flex items-center gap-1.5">
+						<span class="h-3 w-[2.5px] rounded-full bg-[var(--voice-dict-auto)]"></span>
+						<span>History</span>
+					</span>
+					<span class="inline-flex items-center gap-1.5">
+						<span class="h-3 w-[2.5px] rounded-full bg-[var(--voice-dict-learned)]"></span>
+						<span>Edit-learned / Agent</span>
+					</span>
+				</div>
+
+				<!-- Expandable Search Magnifier -->
+				<div
+					class={cn(
+						'flex h-7 items-center overflow-hidden rounded-lg border transition-[width,background-color,border-color,padding] duration-200 ease-out focus-within:border-foreground/25 focus-within:ring-2 focus-within:ring-ring',
+						isSearchExpanded
+							? 'w-52 border-border bg-card px-2'
+							: 'w-7 border-transparent bg-transparent hover:border-border/80 hover:bg-card',
+					)}
+				>
+					{#if isSearchExpanded}
+						<span
+							aria-hidden="true"
+							onmousedown={(e) => {
+								e.preventDefault();
+								searchInputEl?.focus();
+							}}
+							class="inline-flex shrink-0 cursor-text items-center text-muted-foreground"
 						>
-							<Pin
-								class={entry.pinned
-									? 'size-3.5 fill-current text-[var(--voice-accent-ink)]'
-									: 'size-3.5 text-muted-foreground'}
-							/>
-						</Button>
-
-						<div class="min-w-0 flex-1 space-y-1">
-							<div class="flex flex-wrap items-center gap-1.5">
-								<strong
-									data-no-translate
-									class="break-all text-[13.5px] font-semibold text-foreground"
-								>
-									{entry.term}
-								</strong>
-								<Badge variant="outline" class="h-5 rounded-full px-2 text-[10.5px] font-normal">
-									{categories[entry.category]}
-								</Badge>
-								{#if isHistoryAutoSource(entry.source)}
-									<Badge variant="secondary" class="h-5 rounded-full px-2 text-[10.5px] font-normal">
-										<span>History</span>
-										<span data-no-translate class="ml-0.5 font-mono">
-											{Math.round(entry.confidence * 100)}%
-										</span>
-									</Badge>
-								{:else if entry.source === 'user_edit'}
-									<Badge variant="secondary" class="h-5 rounded-full px-2 text-[10.5px] font-normal">
-										<span>Edit-learned</span>
-										<span data-no-translate class="ml-0.5 font-mono">
-											({entry.userVotes ?? 1})
-										</span>
-									</Badge>
-								{:else if entry.source === 'agent'}
-									<Badge variant="secondary" class="h-5 rounded-full px-2 text-[10.5px] font-normal">
-										Agent
-									</Badge>
-								{:else}
-									<Badge variant="secondary" class="h-5 rounded-full px-2 text-[10.5px] font-normal">
-										Manual entry
-									</Badge>
-								{/if}
-								{#if entry.autoApply}
-									<Badge class="h-5 rounded-full bg-[var(--voice-accent-soft)] px-2 text-[10.5px] font-semibold text-[var(--voice-accent-ink)] hover:bg-[var(--voice-accent-soft)]">
-										Auto-apply
-									</Badge>
-								{/if}
-								{#if (entry.rejections ?? 0) > 0}
-									<Badge variant="outline" class="h-5 rounded-full px-2 text-[10.5px] font-normal">
-										<span>Rejected</span>
-										<span data-no-translate class="ml-0.5 font-mono">
-											{entry.rejections}×
-										</span>
-									</Badge>
-								{/if}
-								{#if entry.staleCandidate}
-									<Badge variant="outline" class="h-5 rounded-full px-2 text-[10.5px] font-normal">
-										Stale
-									</Badge>
-								{/if}
-							</div>
-
-							{#if entry.aliases.length}
-								<div data-no-translate class="flex flex-wrap gap-1">
-									{#each entry.aliases as alias}
-										<Badge
-											class="max-w-full whitespace-normal break-all rounded-md px-1.5 py-0 text-[11px] font-normal text-muted-foreground"
-											variant="outline"
-										>
-											{alias}
-										</Badge>
-									{/each}
-								</div>
-							{/if}
-
-							{#if entry.note}
-								<p
-									data-no-translate
-									class="break-words text-xs text-muted-foreground"
-								>
-									{entry.note}
-								</p>
-							{/if}
-						</div>
-
-						{#if entry.autoApply}
-							<Button
-								size="sm"
-								variant="ghost"
-								class="h-7 rounded-lg px-2 text-xs text-muted-foreground"
-								onclick={() =>
-									change(
-										api.disableEntryAutoApply.execute(entry.id),
-										'Auto-apply disabled.',
-									)}
-							>
-								Disable auto-apply
-							</Button>
-						{/if}
-
-						<div class="shrink-0 text-xs tabular-nums text-muted-foreground">
-							<span>Hits</span>
-							<span data-no-translate class="font-mono">{entry.hitCount}</span>
-						</div>
-
-						<div class="flex shrink-0 items-center gap-0.5">
-							<Button
-								size="icon-sm"
-								variant="ghost"
-								title="Edit"
-								aria-label="Edit"
-								class="size-7 rounded-lg text-muted-foreground hover:text-foreground"
-								onclick={() => (editing = entry)}
-							>
-								<Pencil class="size-3.5" />
-							</Button>
-							<Button
-								size="icon-sm"
-								variant="ghost"
-								title="Delete"
-								aria-label="Delete"
-								class="size-7 rounded-lg text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-								onclick={() => remove(entry)}
-							>
-								<Trash class="size-3.5" />
-							</Button>
-						</div>
-					</li>
-				{:else}
-					<li class="flex flex-col items-center justify-center gap-2.5 px-6 py-12 text-center">
-						<p class="text-sm text-muted-foreground">
-							{entries.length
-								? 'No matching terms.'
-								: 'Add your first term or extract from history.'}
-						</p>
-						{#if entries.length === 0}
-							<Button
+							<SearchIcon class="size-3.5" />
+						</span>
+						<input
+							bind:this={searchInputEl}
+							bind:value={search}
+							type="search"
+							aria-label="Search dictionary"
+							placeholder="Search terms, aliases or notes"
+							onblur={() => {
+								if (!search.trim()) {
+									search = '';
+									searchOpen = false;
+								}
+							}}
+							onkeydown={(e) => {
+								if (e.key === 'Escape') {
+									e.preventDefault();
+									void closeSearchAndRestoreFocus();
+								}
+							}}
+							class="ml-1.5 min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden"
+						/>
+						{#if search.trim()}
+							<button
 								type="button"
-								size="sm"
-								variant="outline"
-								class="min-w-[126px] rounded-xl px-4 font-medium"
-								onclick={() => (addOpen = true)}
+								aria-label="Clear search"
+								title="Clear search"
+								onmousedown={(e) => e.preventDefault()}
+								onclick={clearSearchKeepFocus}
+								class="ml-1 inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
 							>
-								<PlusIcon class="size-4" />
-								<span>Add term</span>
-							</Button>
+								<XIcon class="size-3" />
+							</button>
 						{/if}
+					{:else}
+						<button
+							bind:this={searchTriggerEl}
+							type="button"
+							aria-label="Search dictionary"
+							title="Search dictionary"
+							onclick={() => void openSearch()}
+							class="inline-flex size-7 items-center justify-center text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none"
+						>
+							<SearchIcon class="size-3.5" />
+						</button>
+					{/if}
+				</div>
+			</div>
+		</div>
+
+		<!-- Scheme B: High-Density Icon-Free 3-Column Grid with 2.5px Left Source Rail -->
+		{#if visible.length > 0}
+			<ul class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+				{#each visible as entry (entry.id)}
+					{@const isManual = !isAutomaticSource(entry.source)}
+					<li
+						class={cn(
+							'group/tile relative overflow-hidden rounded-[9px] border transition-colors',
+							tileSurfaceClass(entry),
+						)}
+					>
+						<!-- 2.5px Left Source Accent Rail -->
+						<span
+							aria-hidden="true"
+							class={cn(
+								'pointer-events-none absolute inset-y-[9px] left-0 w-[2.5px] rounded-r-[2px]',
+								sourceRailClass(entry),
+							)}
+						></span>
+
+						<!-- Primary Interactive Surface: click to open Edit Modal -->
+						<button
+							type="button"
+							onclick={() => (editingId = entry.id)}
+							class="flex h-[43px] w-full cursor-pointer items-center justify-between gap-2 pl-3.5 pr-3 text-left transition-[padding] duration-100 group-hover/tile:pr-[92px] group-focus-within/tile:pr-[92px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+						>
+							<span
+								data-no-translate
+								class={cn(
+									'min-w-0 truncate text-[13px]',
+									!entry.enabled
+										? 'font-normal text-muted-foreground/75 line-through'
+										: isManual
+											? 'font-semibold'
+											: 'font-medium',
+								)}
+							>
+								{entry.term}
+							</span>
+
+							{#if entry.aliases.length > 0}
+								<span
+									data-no-translate
+									class={cn(
+										'max-w-[44%] shrink-0 truncate text-[11px] group-hover/tile:hidden group-focus-within/tile:hidden',
+										entry.autoApply && entry.enabled
+											? 'text-[var(--voice-accent-ink)]'
+											: 'text-muted-foreground',
+									)}
+								>
+									{entry.aliases[0]}
+								</span>
+							{/if}
+						</button>
+
+						<!-- Subtle Top-Right Pin Indicator (matches B1 LED cue) -->
+						{#if entry.pinned && entry.enabled}
+							<span
+								aria-hidden="true"
+								class="pointer-events-none absolute top-1.5 right-1.5 size-[5px] rounded-full bg-primary transition-opacity duration-100 group-hover/tile:opacity-0 group-focus-within/tile:opacity-0"
+							></span>
+						{/if}
+
+						<!-- Hover / Focus-Within Quick Actions (non-nested sibling controls) -->
+						<div
+							class="pointer-events-none absolute inset-y-0 right-1.5 flex items-center gap-1 opacity-0 transition-opacity duration-100 group-hover/tile:pointer-events-auto group-hover/tile:opacity-100 group-focus-within/tile:pointer-events-auto group-focus-within/tile:opacity-100"
+						>
+							<button
+								type="button"
+								title={entry.enabled ? 'Disable term' : 'Enable term'}
+								aria-label={entry.enabled ? 'Disable term' : 'Enable term'}
+								onclick={() => change(api.toggleEntry.execute(entry.id))}
+								class="inline-flex size-6 items-center justify-center rounded-md border border-border/80 bg-[var(--voice-card-bright)] text-muted-foreground shadow-2xs transition-colors hover:border-foreground/25 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+							>
+								{#if entry.enabled}
+									<PauseIcon class="size-3" />
+								{:else}
+									<PlayIcon class="size-3" />
+								{/if}
+							</button>
+
+							<button
+								type="button"
+								aria-pressed={entry.pinned}
+								title={entry.pinned ? 'Unpin term' : 'Pin term'}
+								aria-label="Pin term"
+								onclick={() => change(api.togglePin.execute(entry.id))}
+								class={cn(
+									'inline-flex size-6 items-center justify-center rounded-md border border-border/80 bg-[var(--voice-card-bright)] shadow-2xs transition-colors hover:border-foreground/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+									entry.pinned
+										? 'text-[var(--voice-accent-ink)]'
+										: 'text-muted-foreground hover:text-foreground',
+								)}
+							>
+								<PinIcon class={entry.pinned ? 'size-3 fill-current' : 'size-3'} />
+							</button>
+
+							<button
+								type="button"
+								title={isAutomaticSource(entry.source)
+									? 'Delete and block'
+									: 'Delete'}
+								aria-label={isAutomaticSource(entry.source)
+									? 'Delete and block'
+									: 'Delete'}
+								onclick={() => remove(entry)}
+								class="inline-flex size-6 items-center justify-center rounded-md border border-border/80 bg-[var(--voice-card-bright)] text-muted-foreground shadow-2xs transition-colors hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+							>
+								<TrashIcon class="size-3" />
+							</button>
+						</div>
 					</li>
 				{/each}
 			</ul>
-		</section>
+		{:else}
+			<div class="flex flex-col items-center justify-center gap-2.5 rounded-2xl border border-dashed border-border px-6 py-12 text-center">
+				<p class="text-sm text-muted-foreground">
+					{entries.length
+						? 'No matching terms.'
+						: 'Add your first term or extract from history.'}
+				</p>
+				{#if entries.length === 0}
+					<Button
+						type="button"
+						size="sm"
+						variant="outline"
+						class="min-w-[120px] rounded-lg px-4 font-medium"
+						onclick={() => (addOpen = true)}
+					>
+						<PlusIcon class="size-3.5" />
+						<span>Add term</span>
+					</Button>
+				{/if}
+			</div>
+		{/if}
 
 		{#if settingsOpen}
 			<DictionarySettings
@@ -581,7 +794,7 @@
 			/>
 		{/if}
 
-		<!-- Scheme 3: Add Term Modal -->
+		<!-- Add Term Modal -->
 		{#if addOpen}
 			<Dialog.Root
 				open
@@ -606,7 +819,7 @@
 			<Dialog.Root
 				open
 				onOpenChange={(open) => {
-					if (!open) editing = undefined;
+					if (!open) editingId = null;
 				}}
 			>
 				<Dialog.Content class="max-h-[85vh] overflow-y-auto sm:max-w-lg">
@@ -616,7 +829,9 @@
 							Your changes are protected during future extractions.
 						</Dialog.Description>
 					</Dialog.Header>
-					<EntryForm entry={editing} onClose={() => (editing = undefined)} />
+					{#key editing.id}
+						<EntryForm entry={editing} onClose={() => (editingId = null)} />
+					{/key}
 				</Dialog.Content>
 			</Dialog.Root>
 		{/if}

@@ -30,20 +30,11 @@
 	import SettingsIcon from '@lucide/svelte/icons/settings';
 	import SquareIcon from '@lucide/svelte/icons/square';
 	import XIcon from '@lucide/svelte/icons/x';
-	import { onMount } from 'svelte';
+
+	let { maximized = false }: { maximized?: boolean } = $props();
 
 	const isDesktop = Boolean(window.__TAURI_INTERNALS__);
 	const { mainWindow } = desktopRpc;
-
-	let maximized = $state(false);
-
-	onMount(() => {
-		if (!isDesktop) return;
-		const subscription = mainWindow.watchMaximized(
-			(value) => (maximized = value),
-		);
-		return () => void subscription.then(({ data }) => data?.());
-	});
 
 	const getRecorderStateQuery = createQuery(
 		() => rpc.recorder.getRecorderState.options,

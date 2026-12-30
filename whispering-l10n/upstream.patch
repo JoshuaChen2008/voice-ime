@@ -21799,17 +21799,19 @@ index c855186..659484c 100644
  		</Modal.Header>
  
 diff --git a/apps/whispering/src/routes/(app)/+layout.svelte b/apps/whispering/src/routes/(app)/+layout.svelte
-index 8b6e691..3d4d5a7 100644
+index 8b6e691..907538b 100644
 --- a/apps/whispering/src/routes/(app)/+layout.svelte
 +++ b/apps/whispering/src/routes/(app)/+layout.svelte
-@@ -1,19 +1,28 @@
+@@ -1,18 +1,30 @@
  <script lang="ts">
- 	import { onMount, onDestroy } from 'svelte';
+-	import { onMount, onDestroy } from 'svelte';
++	import { onMount } from 'svelte';
  	import { goto } from '$app/navigation';
 +	import { createPersistedState } from '@epicenter/svelte-utils';
  	import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+-	import { rpc } from '$lib/query';
 +	import { type } from 'arktype';
- 	import { rpc } from '$lib/query';
++	import { desktopRpc, rpc } from '$lib/query';
  	import { services } from '$lib/services';
  	import { settings } from '$lib/stores/settings.svelte';
  	import * as Sidebar from '@epicenter/ui/sidebar';
@@ -21820,44 +21822,97 @@ index 8b6e691..3d4d5a7 100644
  	let { children } = $props();
  
 -	let sidebarOpen = $state(false);
+-	let unlistenNavigate: UnlistenFn | null = null;
++	const isDesktop =
++		typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__);
++
 +	const sidebarOpen = createPersistedState({
 +		key: 'whispering-sidebar-open',
 +		schema: type('boolean'),
 +		onParseError: () => true,
 +	});
- 	let unlistenNavigate: UnlistenFn | null = null;
- 
-+	const isSidebarMode = $derived(settings.value['ui.layoutMode'] === 'sidebar');
++	let isWindowMaximized = $state(false);
 +
++	const isSidebarMode = $derived(settings.value['ui.layoutMode'] === 'sidebar');
+ 
  	$effect(() => {
  		const unlisten = services.localShortcutManager.listen();
- 		return () => unlisten();
-@@ -26,6 +35,7 @@
+@@ -24,26 +36,63 @@
+ 		rpc.analytics.logEvent.execute({ type: 'app_started' });
+ 	});
  
- 	// Listen for navigation events from other windows
- 	onMount(async () => {
-+		if (!window.__TAURI_INTERNALS__) return;
- 		unlistenNavigate = await listen<{ path: string }>(
- 			'navigate-main-window',
- 			(event) => {
-@@ -39,11 +49,17 @@
+-	// Listen for navigation events from other windows
+-	onMount(async () => {
+-		unlistenNavigate = await listen<{ path: string }>(
+-			'navigate-main-window',
+-			(event) => {
+-				goto(event.payload.path);
+-			},
+-		);
+-	});
++	// Listen for navigation and window maximize state on desktop
++	onMount(() => {
++		if (!isDesktop) return;
++
++		let destroyed = false;
++		let unlistenNavigate: UnlistenFn | null = null;
++		let unlistenMaximized: (() => void) | null = null;
++
++		void listen<{ path: string }>('navigate-main-window', (event) => {
++			if (!destroyed) {
++				void goto(event.payload.path);
++			}
++		})
++			.then((fn) => {
++				if (destroyed) {
++					fn();
++					return;
++				}
++				unlistenNavigate = fn;
++			})
++			.catch(() => {});
++
++		void desktopRpc.mainWindow
++			.watchMaximized((value) => {
++				if (!destroyed) {
++					isWindowMaximized = value;
++				}
++			})
++			.then(({ data }) => {
++				if (destroyed) {
++					data?.();
++					return;
++				}
++				unlistenMaximized = data ?? null;
++			});
+ 
+-	onDestroy(() => {
+-		unlistenNavigate?.();
++		return () => {
++			destroyed = true;
++			unlistenNavigate?.();
++			unlistenMaximized?.();
++		};
  	});
  </script>
  
 -<Sidebar.Provider bind:open={sidebarOpen}>
 -	{#if settings.value['ui.layoutMode'] === 'sidebar'}
+-		<VerticalNav />
 +<!-- Keep one persistent AppTitlebar & AppLayout tree across sidebar/header toggles -->
 +<Sidebar.Provider
 +	bind:open={sidebarOpen.value}
-+	style="--sidebar-width: 13.75rem; --sidebar-width-icon: 3.5rem;"
++	style="--sidebar-width: 13.75rem; --sidebar-width-icon: {isWindowMaximized
++		? 'calc(3rem - 18px)'
++		: 'calc(3rem - 14px)'};"
 +	class="min-h-svh bg-background"
 +>
 +	{#if isSidebarMode}
- 		<VerticalNav />
++		<VerticalNav maximized={isWindowMaximized} />
  	{/if}
 -	<Sidebar.Inset>
 +	<Sidebar.Inset class="min-h-0 min-w-0 flex-1 bg-background">
-+		<AppTitlebar />
++		<AppTitlebar maximized={isWindowMaximized} />
  		<AppLayout>
  			{@render children()}
  		</AppLayout>
@@ -23121,10 +23176,10 @@ index 510e33b..3ff4147 100644
  <UpdateDialog />
 +<QuickCorrectDialog />
 diff --git a/apps/whispering/src/routes/(app)/_components/VerticalNav.svelte b/apps/whispering/src/routes/(app)/_components/VerticalNav.svelte
-index b64f292..acc4daf 100644
+index b64f292..7d6823e 100644
 --- a/apps/whispering/src/routes/(app)/_components/VerticalNav.svelte
 +++ b/apps/whispering/src/routes/(app)/_components/VerticalNav.svelte
-@@ -1,112 +1,253 @@
+@@ -1,112 +1,261 @@
  <script lang="ts">
  	import * as Sidebar from '@epicenter/ui/sidebar';
 +	import { Button } from '@epicenter/ui/button';
@@ -23160,9 +23215,12 @@ index b64f292..acc4daf 100644
 +	import { updaterState } from '$lib/stores/updater.svelte';
 +	import { checkForUpdates } from '../_layout-utils/check-for-updates';
  	import { useSidebar } from '@epicenter/ui/sidebar';
- 
-+	const isDesktop = Boolean(window.__TAURI_INTERNALS__);
++	import { cn } from '@epicenter/ui/utils';
 +
++	let { maximized = false }: { maximized?: boolean } = $props();
++
++	const isDesktop = Boolean(window.__TAURI_INTERNALS__);
+ 
  	const shouldShowMigrationButton = $derived(
 -		window.__TAURI_INTERNALS__ &&
 -			(import.meta.env.DEV || migrationDialog.hasIndexedDBData),
@@ -23270,11 +23328,16 @@ index b64f292..acc4daf 100644
 -				>
 -					{#snippet child({ props })}
 -						<button {...props} onclick={sidebar.toggle}>
-+<!-- Full-height Typeless-inspired floating sidebar (z-20 stays beneath z-40 dialogs/sheets) -->
++<!-- Compact concentric floating sidebar aligned to Win11 8px DWM corners (flushes to 0px when maximized) -->
 +<Sidebar.Root
 +	variant="floating"
 +	collapsible="icon"
-+	class="z-20 [&_[data-slot=sidebar-inner]]:rounded-2xl [&_[data-slot=sidebar-inner]]:shadow-xs"
++	class={cn(
++		'z-20 transition-[left,right,width,padding] [&_[data-slot=sidebar-inner]]:border-0! [&_[data-slot=sidebar-inner]]:shadow-none! [&_[data-slot=sidebar-inner]]:rounded-e-[12px]! [&_[data-slot=sidebar-inner]]:transition-[border-radius] [&_[data-slot=sidebar-inner]]:duration-150',
++		maximized
++			? 'p-0 [&_[data-slot=sidebar-inner]]:rounded-s-none!'
++			: 'p-1 pe-0 [&_[data-slot=sidebar-inner]]:rounded-s-[5px]!',
++	)}
 +>
 +	<!-- Top Brand Header: stacked name+status eliminates horizontal overlap with collapse button -->
 +	<Sidebar.Header
@@ -23396,7 +23459,17 @@ index b64f292..acc4daf 100644
 +								isActive={item.isActive(page.url.pathname)}
 +								class="data-[active=true]:bg-[var(--voice-accent-soft)] data-[active=true]:text-[var(--voice-accent-ink)]"
 +							>
-+								{#snippet child({ props })}
+ 								{#snippet child({ props })}
+-									{@const Icon = item.icon}
+-									<a
+-										href={item.href}
+-										{...props}
+-										onclick={() => {
+-											if (sidebar.isMobile) {
+-												sidebar.setOpenMobile(false);
+-											}
+-										}}
+-									>
 +									<a href={item.href} {...props} onclick={closeMobile}>
 +										<Icon />
 +										<span>{item.label}</span>
@@ -23429,22 +23502,12 @@ index b64f292..acc4daf 100644
 +								isActive={item.isActive(page.url.pathname)}
 +								class="data-[active=true]:bg-[var(--voice-accent-soft)] data-[active=true]:text-[var(--voice-accent-ink)]"
 +							>
- 								{#snippet child({ props })}
--									{@const Icon = item.icon}
--									<a
--										href={item.href}
--										{...props}
--										onclick={() => {
--											if (sidebar.isMobile) {
--												sidebar.setOpenMobile(false);
--											}
--										}}
--									>
++								{#snippet child({ props })}
 +									<a href={item.href} {...props} onclick={closeMobile}>
  										<Icon />
  										<span>{item.label}</span>
  									</a>
-@@ -119,92 +260,95 @@
+@@ -119,93 +268,96 @@
  		</Sidebar.Group>
  	</Sidebar.Content>
  
@@ -23621,7 +23684,9 @@ index b64f292..acc4daf 100644
 +		</div>
  	</Sidebar.Footer>
  
- 	<Sidebar.Rail />
+-	<Sidebar.Rail />
++	<Sidebar.Rail class="inset-y-4" />
+ </Sidebar.Root>
 diff --git a/apps/whispering/src/routes/(app)/_layout-utils/check-for-updates.ts b/apps/whispering/src/routes/(app)/_layout-utils/check-for-updates.ts
 index dc67a06..8ca7bbb 100644
 --- a/apps/whispering/src/routes/(app)/_layout-utils/check-for-updates.ts

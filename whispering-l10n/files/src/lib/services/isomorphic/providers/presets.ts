@@ -2,11 +2,20 @@ import { nanoid } from 'nanoid/non-secure';
 import type {
 	ApiProtocol,
 	ModelProfile,
+	ModelThinkingEffort,
+	ModelThinkingMode,
 	ProviderCard,
 	ThinkingOffStrategy,
 } from './types';
 
 export type ProviderPresetKind = 'vendor' | 'relay' | 'local';
+
+export type PresetRecommendedModel = {
+	id: string;
+	label?: string;
+	thinkingMode?: ModelThinkingMode;
+	thinkingEffort?: ModelThinkingEffort;
+};
 
 export type ProviderPreset = {
 	id: string;
@@ -19,7 +28,7 @@ export type ProviderPreset = {
 	apiKeyOptional?: boolean;
 	defaultThinkingOffStrategy: ThinkingOffStrategy;
 	defaultHeaders?: Record<string, string>;
-	recommendedModels: readonly { id: string; label?: string }[];
+	recommendedModels: readonly PresetRecommendedModel[];
 	keysUrl?: string;
 	note: string;
 };
@@ -52,9 +61,11 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
 		baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
 		defaultThinkingOffStrategy: 'enable_thinking_false',
 		recommendedModels: [
+			{ id: 'qwen3.7-max', label: 'Qwen3.7 Max', thinkingMode: 'off' },
+			{ id: 'qwen3.8-flash', label: 'Qwen3.8 Flash', thinkingMode: 'on' },
+			{ id: 'qwen4-35b-a3b', label: 'Qwen4 35B A3B', thinkingMode: 'on' },
 			{ id: 'qwen-plus', label: 'Qwen Plus' },
 			{ id: 'qwen-turbo', label: 'Qwen Turbo' },
-			{ id: 'qwen3-32b', label: 'Qwen3 32B' },
 		],
 		keysUrl: 'https://bailian.console.aliyun.com/?apiKey=1',
 		note: 'Supports Qwen3 enable_thinking: false switch',
@@ -336,7 +347,11 @@ export function inferPresetFromBaseUrl(
 		return getProviderPreset('google-gemini');
 	}
 	if (lower.includes('deepseek.com')) return getProviderPreset('deepseek');
-	if (lower.includes('dashscope.aliyuncs.com'))
+	if (
+		lower.includes('dashscope.aliyuncs.com') ||
+		lower.includes('dashscope-intl.aliyuncs.com') ||
+		lower.includes('maas.aliyuncs.com')
+	)
 		return getProviderPreset('dashscope');
 	if (lower.includes('api.openai.com')) return getProviderPreset('openai');
 	if (lower.includes('bigmodel.cn')) return getProviderPreset('zhipu');
@@ -363,6 +378,12 @@ export function createCardFromPreset(
 		preset.recommendedModels.map((m) => ({
 			id: m.id,
 			...(m.label ? { label: m.label } : {}),
+			...(m.thinkingMode && m.thinkingMode !== 'inherit'
+				? { thinkingMode: m.thinkingMode }
+				: {}),
+			...(m.thinkingEffort && m.thinkingEffort !== 'inherit'
+				? { thinkingEffort: m.thinkingEffort }
+				: {}),
 		}));
 
 	return {
@@ -376,6 +397,9 @@ export function createCardFromPreset(
 		enabled: overrides.enabled ?? true,
 		models,
 		thinkingMode: overrides.thinkingMode ?? 'default',
+		...(overrides.thinkingEffort && overrides.thinkingEffort !== 'default'
+			? { thinkingEffort: overrides.thinkingEffort }
+			: {}),
 		thinkingOffStrategy:
 			overrides.thinkingOffStrategy ?? preset.defaultThinkingOffStrategy,
 		...(overrides.extraHeaders ?? preset.defaultHeaders

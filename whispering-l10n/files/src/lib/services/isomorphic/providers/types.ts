@@ -18,11 +18,32 @@ export const THINKING_OFF_STRATEGIES = [
 
 export type ThinkingOffStrategy = (typeof THINKING_OFF_STRATEGIES)[number];
 
-export const CARD_THINKING_MODES = ['default', 'off'] as const;
+export const CARD_THINKING_MODES = ['default', 'on', 'off'] as const;
 export type CardThinkingMode = (typeof CARD_THINKING_MODES)[number];
 
-export const MODEL_THINKING_MODES = ['inherit', 'default', 'off'] as const;
+export const MODEL_THINKING_MODES = ['inherit', 'default', 'on', 'off'] as const;
 export type ModelThinkingMode = (typeof MODEL_THINKING_MODES)[number];
+
+export const THINKING_EFFORT_LEVELS = [
+	'low',
+	'medium',
+	'high',
+	'xhigh',
+] as const;
+export type ThinkingEffortLevel = (typeof THINKING_EFFORT_LEVELS)[number];
+
+export const CARD_THINKING_EFFORTS = [
+	'default',
+	...THINKING_EFFORT_LEVELS,
+] as const;
+export type CardThinkingEffort = (typeof CARD_THINKING_EFFORTS)[number];
+
+export const MODEL_THINKING_EFFORTS = [
+	'inherit',
+	'default',
+	...THINKING_EFFORT_LEVELS,
+] as const;
+export type ModelThinkingEffort = (typeof MODEL_THINKING_EFFORTS)[number];
 
 export const DEFAULT_PROVIDER_TIMEOUT_MS = 12_000;
 export const MIN_PROVIDER_TIMEOUT_MS = 3_000;
@@ -51,6 +72,7 @@ export const ModelProfileSchema = type({
 	id: 'string > 0',
 	'label?': 'string',
 	'thinkingMode?': type.enumerated(...MODEL_THINKING_MODES),
+	'thinkingEffort?': type.enumerated(...MODEL_THINKING_EFFORTS),
 	'extraBody?': 'Record<string, unknown>',
 });
 
@@ -66,6 +88,7 @@ export const ProviderCardSchema = type({
 	enabled: 'boolean',
 	models: ModelProfileSchema.array(),
 	thinkingMode: type.enumerated(...CARD_THINKING_MODES),
+	'thinkingEffort?': type.enumerated(...CARD_THINKING_EFFORTS),
 	thinkingOffStrategy: type.enumerated(...THINKING_OFF_STRATEGIES),
 	'extraHeaders?': 'Record<string, string>',
 	'extraBody?': 'Record<string, unknown>',
@@ -214,10 +237,29 @@ export function resolveEffectiveThinkingMode(
 	model?: Pick<ModelProfile, 'thinkingMode'> | null,
 ): CardThinkingMode {
 	const modelMode = model?.thinkingMode;
-	if (modelMode === 'default' || modelMode === 'off') {
+	if (
+		modelMode === 'default' ||
+		modelMode === 'on' ||
+		modelMode === 'off'
+	) {
 		return modelMode;
 	}
 	return card.thinkingMode;
+}
+
+export function resolveEffectiveThinkingEffort(
+	card: Pick<ProviderCard, 'thinkingMode' | 'thinkingEffort'>,
+	model?: Pick<ModelProfile, 'thinkingMode' | 'thinkingEffort'> | null,
+): CardThinkingEffort {
+	const effectiveMode = resolveEffectiveThinkingMode(card, model);
+	if (effectiveMode === 'off') {
+		return 'default';
+	}
+	const modelEffort = model?.thinkingEffort;
+	if (modelEffort && modelEffort !== 'inherit') {
+		return modelEffort;
+	}
+	return card.thinkingEffort ?? 'default';
 }
 
 export function buildThinkingOffPatch(
@@ -250,12 +292,135 @@ export function buildThinkingOffPatch(
 	}
 }
 
+const EFFORT_BUDGET_TOKENS: Record<ThinkingEffortLevel, number> = {
+	low: 1024,
+	medium: 4096,
+	high: 8192,
+	xhigh: 16384,
+};
+
+function isLegacyExtendedThinkingClaude(modelId?: string): boolean {
+	const lower = (modelId ?? '').trim().toLowerCase();
+	if (!lower) return true;
+	// Claude 3.7 and Claude 4.0 / 4.1 / 4.5 require thinking.type = "enabled" + budget_tokens.
+	// Newer Claude 4.6+ / Claude 5+ use adaptive thinking + output_config.effort.
+	if (/claude-(?:3|.*-4(?:-[015])?(?:-|$|\b))/.test(lower) && !lower.includes('4-6')) {
+		return true;
+	}
+	return false;
+}
+
+export function buildThinkingPatch({
+	protocol,
+	strategy,
+	mode,
+	effort = 'default',
+	modelId,
+}: {
+	protocol: ApiProtocol;
+	strategy: ThinkingOffStrategy;
+	mode: CardThinkingMode;
+	effort?: CardThinkingEffort;
+	modelId?: string;
+}): Record<string, unknown> {
+	if (mode === 'off') {
+		return buildThinkingOffPatch(protocol, strategy);
+	}
+
+	const activeEffort = effort !== 'default' ? effort : null;
+	if (mode === 'default' && !activeEffort) {
+		return {};
+	}
+
+	if (protocol === 'openai-compatible') {
+		const patch: Record<string, unknown> = {};
+		if (mode === 'on') {
+			switch (strategy) {
+				case 'enable_thinking_false':
+					patch.enable_thinking = true;
+					break;
+				case 'thinking_type_disabled':
+					patch.thinking = { type: 'enabled' };
+					break;
+				case 'chat_template_kwargs_false':
+					patch.chat_template_kwargs = { enable_thinking: true };
+					break;
+				case 'reasoning_effort_none':
+				case 'reasoning_effort_low':
+					break;
+			}
+		}
+		if (activeEffort) {
+			patch.reasoning_effort = activeEffort;
+		}
+		return patch;
+	}
+
+	if (protocol === 'google-gemini') {
+		if (!activeEffort) {
+			return {};
+		}
+		const lowerModel = (modelId ?? '').trim().toLowerCase();
+		if (/^gemini-(?:1\.|2\.)/.test(lowerModel)) {
+			return {
+				generationConfig: {
+					thinkingConfig: {
+						thinkingBudget: EFFORT_BUDGET_TOKENS[activeEffort],
+					},
+				},
+			};
+		}
+		return {
+			generationConfig: {
+				thinkingConfig: {
+					thinkingLevel: activeEffort.toUpperCase(),
+				},
+			},
+		};
+	}
+
+	// protocol === 'anthropic'
+	if (isLegacyExtendedThinkingClaude(modelId)) {
+		const budgetTokens = activeEffort
+			? EFFORT_BUDGET_TOKENS[activeEffort]
+			: 2048;
+		return {
+			...(budgetTokens >= 4096 ? { max_tokens: budgetTokens + 4096 } : {}),
+			thinking: {
+				type: 'enabled',
+				budget_tokens: budgetTokens,
+			},
+		};
+	}
+
+	return {
+		thinking: { type: 'adaptive' },
+		...(activeEffort
+			? { output_config: { effort: activeEffort } }
+			: {}),
+	};
+}
+
+export function formatThinkingPatchPreview(params: {
+	protocol: ApiProtocol;
+	strategy: ThinkingOffStrategy;
+	mode: CardThinkingMode;
+	effort?: CardThinkingEffort;
+	modelId?: string;
+}): string {
+	const patch = buildThinkingPatch(params);
+	return Object.keys(patch).length > 0 ? JSON.stringify(patch) : '';
+}
+
 export function formatThinkingOffPatchPreview(
 	protocol: ApiProtocol,
 	strategy: ThinkingOffStrategy,
 ): string {
-	const patch = buildThinkingOffPatch(protocol, strategy);
-	return Object.keys(patch).length > 0 ? JSON.stringify(patch) : '';
+	return formatThinkingPatchPreview({
+		protocol,
+		strategy,
+		mode: 'off',
+	});
 }
 
 function normalizeModelProfile(raw: unknown): ModelProfile | null {
@@ -268,11 +433,16 @@ function normalizeModelProfile(raw: unknown): ModelProfile | null {
 		profile.label = raw.label.trim();
 	}
 	if (
-		raw.thinkingMode === 'inherit' ||
-		raw.thinkingMode === 'default' ||
-		raw.thinkingMode === 'off'
+		typeof raw.thinkingMode === 'string' &&
+		(MODEL_THINKING_MODES as readonly string[]).includes(raw.thinkingMode)
 	) {
-		profile.thinkingMode = raw.thinkingMode;
+		profile.thinkingMode = raw.thinkingMode as ModelThinkingMode;
+	}
+	if (
+		typeof raw.thinkingEffort === 'string' &&
+		(MODEL_THINKING_EFFORTS as readonly string[]).includes(raw.thinkingEffort)
+	) {
+		profile.thinkingEffort = raw.thinkingEffort as ModelThinkingEffort;
 	}
 	if (isPlainObject(raw.extraBody)) {
 		const cleaned = sanitizeExtraBody(raw.extraBody);
@@ -309,7 +479,19 @@ function normalizeProviderCard(raw: unknown): ProviderCard | null {
 	}
 
 	const thinkingMode: CardThinkingMode =
-		raw.thinkingMode === 'off' ? 'off' : 'default';
+		raw.thinkingMode === 'off'
+			? 'off'
+			: raw.thinkingMode === 'on'
+				? 'on'
+				: 'default';
+	const thinkingEffort: CardThinkingEffort | undefined =
+		typeof raw.thinkingEffort === 'string' &&
+		(CARD_THINKING_EFFORTS as readonly string[]).includes(
+			raw.thinkingEffort,
+		) &&
+		raw.thinkingEffort !== 'default'
+			? (raw.thinkingEffort as CardThinkingEffort)
+			: undefined;
 	const thinkingOffStrategy: ThinkingOffStrategy =
 		typeof raw.thinkingOffStrategy === 'string' &&
 		(THINKING_OFF_STRATEGIES as readonly string[]).includes(
@@ -327,6 +509,7 @@ function normalizeProviderCard(raw: unknown): ProviderCard | null {
 		enabled: typeof raw.enabled === 'boolean' ? raw.enabled : true,
 		models,
 		thinkingMode,
+		...(thinkingEffort ? { thinkingEffort } : {}),
 		thinkingOffStrategy,
 		createdAt:
 			typeof raw.createdAt === 'string' && raw.createdAt

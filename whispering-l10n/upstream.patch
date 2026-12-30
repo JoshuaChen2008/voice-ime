@@ -37420,7 +37420,7 @@ index 917284c..a93a59b 100644
 +	},
  };
 diff --git a/apps/whispering/src/lib/query/isomorphic/actions.ts b/apps/whispering/src/lib/query/isomorphic/actions.ts
-index b616a8e..8a0046b 100644
+index b616a8e..34aca1d 100644
 --- a/apps/whispering/src/lib/query/isomorphic/actions.ts
 +++ b/apps/whispering/src/lib/query/isomorphic/actions.ts
 @@ -1,20 +1,82 @@
@@ -37511,7 +37511,7 @@ index b616a8e..8a0046b 100644
  
  /**
   * Application actions. These are mutations at the UI boundary that can be invoked
-@@ -25,8 +87,349 @@ import { transformer } from './transformer';
+@@ -25,8 +87,354 @@ import { transformer } from './transformer';
   * the end of the operation chain.
   */
  
@@ -37630,9 +37630,14 @@ index b616a8e..8a0046b 100644
 +			c.protocol,
 +			c.baseUrl,
 +			c.thinkingMode,
++			c.thinkingEffort ?? 'default',
 +			c.thinkingOffStrategy,
 +			c.timeoutMs ?? null,
-+			c.models.map((m) => [m.id, m.thinkingMode ?? 'inherit']),
++			c.models.map((m) => [
++				m.id,
++				m.thinkingMode ?? 'inherit',
++				m.thinkingEffort ?? 'inherit',
++			]),
 +		]),
 +	]);
 +	const speculationKey = computeSpeculationKey({
@@ -37862,7 +37867,7 @@ index b616a8e..8a0046b 100644
  
  /**
   * Mutex flag to prevent concurrent recording operations.
-@@ -41,43 +444,101 @@ let manualRecordingStartTime: number | null = null;
+@@ -41,43 +449,101 @@ let manualRecordingStartTime: number | null = null;
   * when the core operation completes (after the recorder service call returns).
   */
  let isRecordingOperationBusy = false;
@@ -37970,7 +37975,7 @@ index b616a8e..8a0046b 100644
  					description: 'Speak now and stop recording when done',
  				});
  				break;
-@@ -92,7 +553,7 @@ const startManualRecording = defineMutation({
+@@ -92,7 +558,7 @@ const startManualRecording = defineMutation({
  					case 'no-device-selected': {
  						notify.info.execute({
  							id: toastId,
@@ -37979,7 +37984,7 @@ index b616a8e..8a0046b 100644
  							description:
  								'No microphone was selected, so we automatically connected to an available one. You can update your selection in settings.',
  							action: {
-@@ -106,7 +567,7 @@ const startManualRecording = defineMutation({
+@@ -106,7 +572,7 @@ const startManualRecording = defineMutation({
  					case 'preferred-device-unavailable': {
  						notify.info.execute({
  							id: toastId,
@@ -37988,7 +37993,7 @@ index b616a8e..8a0046b 100644
  							description:
  								"Your previously selected microphone wasn't found, so we automatically connected to an available one.",
  							action: {
-@@ -122,6 +583,22 @@ const startManualRecording = defineMutation({
+@@ -122,6 +588,22 @@ const startManualRecording = defineMutation({
  		}
  		// Track start time for duration calculation
  		manualRecordingStartTime = Date.now();
@@ -38011,7 +38016,7 @@ index b616a8e..8a0046b 100644
  		console.info('Recording started');
  		sound.playSoundIfEnabled.execute('manual-start');
  		return Ok(undefined);
-@@ -131,13 +608,19 @@ const startManualRecording = defineMutation({
+@@ -131,13 +613,19 @@ const startManualRecording = defineMutation({
  const stopManualRecording = defineMutation({
  	mutationKey: ['commands', 'stopManualRecording'] as const,
  	mutationFn: async () => {
@@ -38033,7 +38038,7 @@ index b616a8e..8a0046b 100644
  		const toastId = nanoid();
  		notify.loading.execute({
  			id: toastId,
-@@ -152,16 +635,37 @@ const stopManualRecording = defineMutation({
+@@ -152,16 +640,37 @@ const stopManualRecording = defineMutation({
  		// This allows new recordings to start while pipeline runs
  		isRecordingOperationBusy = false;
  
@@ -38073,7 +38078,7 @@ index b616a8e..8a0046b 100644
  			description: 'Your recording has been saved',
  		});
  		console.info('Recording stopped');
-@@ -184,9 +688,13 @@ const stopManualRecording = defineMutation({
+@@ -184,9 +693,13 @@ const stopManualRecording = defineMutation({
  		await processRecordingPipeline({
  			blob,
  			recordingId,
@@ -38088,7 +38093,7 @@ index b616a8e..8a0046b 100644
  		});
  
  		return Ok(undefined);
-@@ -203,22 +711,31 @@ const startVadRecording = defineMutation({
+@@ -203,22 +716,31 @@ const startVadRecording = defineMutation({
  		console.info('Starting voice activated capture');
  		notify.loading.execute({
  			id: toastId,
@@ -38123,7 +38128,7 @@ index b616a8e..8a0046b 100644
  						description: 'Your voice activated speech has been captured.',
  					});
  					console.info('Voice activated speech captured');
-@@ -234,9 +751,11 @@ const startVadRecording = defineMutation({
+@@ -234,9 +756,11 @@ const startVadRecording = defineMutation({
  					await processRecordingPipeline({
  						blob,
  						toastId,
@@ -38136,7 +38141,7 @@ index b616a8e..8a0046b 100644
  					});
  				},
  			});
-@@ -250,7 +769,7 @@ const startVadRecording = defineMutation({
+@@ -250,7 +774,7 @@ const startVadRecording = defineMutation({
  			case 'success': {
  				notify.success.execute({
  					id: toastId,
@@ -38145,7 +38150,7 @@ index b616a8e..8a0046b 100644
  					description: 'Your voice activated capture has been started.',
  				});
  				break;
-@@ -264,7 +783,7 @@ const startVadRecording = defineMutation({
+@@ -264,7 +788,7 @@ const startVadRecording = defineMutation({
  					case 'no-device-selected': {
  						notify.info.execute({
  							id: toastId,
@@ -38154,7 +38159,7 @@ index b616a8e..8a0046b 100644
  							description:
  								'No microphone was selected for VAD, so we automatically connected to an available one. You can update your selection in settings.',
  							action: {
-@@ -278,7 +797,7 @@ const startVadRecording = defineMutation({
+@@ -278,7 +802,7 @@ const startVadRecording = defineMutation({
  					case 'preferred-device-unavailable': {
  						notify.info.execute({
  							id: toastId,
@@ -38163,7 +38168,7 @@ index b616a8e..8a0046b 100644
  							description:
  								"Your previously selected VAD microphone wasn't found, so we automatically connected to an available one.",
  							action: {
-@@ -315,7 +834,7 @@ const stopVadRecording = defineMutation({
+@@ -315,7 +839,7 @@ const stopVadRecording = defineMutation({
  		}
  		notify.success.execute({
  			id: toastId,
@@ -38172,7 +38177,7 @@ index b616a8e..8a0046b 100644
  			description: 'Your voice activated capture has been stopped.',
  		});
  		sound.playSoundIfEnabled.execute('vad-stop');
-@@ -350,26 +869,39 @@ export const commands = {
+@@ -350,26 +874,39 @@ export const commands = {
  	cancelManualRecording: defineMutation({
  		mutationKey: ['commands', 'cancelManualRecording'] as const,
  		mutationFn: async () => {
@@ -38214,7 +38219,7 @@ index b616a8e..8a0046b 100644
  
  			if (cancelRecordingError) {
  				notify.error.execute({ id: toastId, ...cancelRecordingError });
-@@ -377,6 +909,8 @@ export const commands = {
+@@ -377,6 +914,8 @@ export const commands = {
  			}
  			switch (cancelRecordingResult.status) {
  				case 'no-recording': {
@@ -38223,7 +38228,7 @@ index b616a8e..8a0046b 100644
  					notify.info.execute({
  						id: toastId,
  						title: 'No active recording',
-@@ -388,9 +922,10 @@ export const commands = {
+@@ -388,9 +927,10 @@ export const commands = {
  					// Session cleanup is now handled internally by the recorder service
  					// Reset start time if recording was cancelled
  					manualRecordingStartTime = null;
@@ -38235,7 +38240,7 @@ index b616a8e..8a0046b 100644
  						description: 'Recording cancelled successfully',
  					});
  					sound.playSoundIfEnabled.execute('manual-cancel');
-@@ -443,7 +978,7 @@ export const commands = {
+@@ -443,7 +983,7 @@ export const commands = {
  
  			if (invalidFiles.length > 0) {
  				notify.warning.execute({
@@ -38244,7 +38249,7 @@ index b616a8e..8a0046b 100644
  					description: `${invalidFiles.length} file(s) were not audio or video files`,
  				});
  			}
-@@ -465,7 +1000,7 @@ export const commands = {
+@@ -465,7 +1005,7 @@ export const commands = {
  					await processRecordingPipeline({
  						blob: audioBlob,
  						toastId,
@@ -38253,7 +38258,7 @@ index b616a8e..8a0046b 100644
  						completionDescription: file.name,
  					});
  				}),
-@@ -497,7 +1032,7 @@ export const commands = {
+@@ -497,7 +1037,7 @@ export const commands = {
  
  			if (!transformationId) {
  				return WhisperingErr({
@@ -38262,7 +38267,7 @@ index b616a8e..8a0046b 100644
  					description: 'Please select a transformation in settings first.',
  					action: {
  						type: 'link',
-@@ -513,7 +1048,7 @@ export const commands = {
+@@ -513,7 +1053,7 @@ export const commands = {
  
  			if (getTransformationError) {
  				return WhisperingErr({
@@ -38271,7 +38276,7 @@ index b616a8e..8a0046b 100644
  					serviceError: getTransformationError,
  				});
  			}
-@@ -521,7 +1056,7 @@ export const commands = {
+@@ -521,7 +1061,7 @@ export const commands = {
  			if (!transformation) {
  				settings.updateKey('transformations.selectedTransformationId', null);
  				return WhisperingErr({
@@ -38280,7 +38285,7 @@ index b616a8e..8a0046b 100644
  					description:
  						'The selected transformation no longer exists. Please select a different one.',
  					action: {
-@@ -538,14 +1073,14 @@ export const commands = {
+@@ -538,14 +1078,14 @@ export const commands = {
  
  			if (readClipboardError) {
  				return WhisperingErr({
@@ -38297,7 +38302,7 @@ index b616a8e..8a0046b 100644
  					description: 'Please copy some text before running a transformation.',
  				});
  			}
-@@ -554,7 +1089,7 @@ export const commands = {
+@@ -554,7 +1094,7 @@ export const commands = {
  			const toastId = nanoid();
  			notify.loading.execute({
  				id: toastId,
@@ -38306,7 +38311,7 @@ index b616a8e..8a0046b 100644
  				description: 'Transforming your clipboard text...',
  			});
  
-@@ -574,6 +1109,9 @@ export const commands = {
+@@ -574,6 +1114,9 @@ export const commands = {
  			await delivery.deliverTransformationResult.execute({
  				text: output,
  				toastId,
@@ -38316,7 +38321,7 @@ index b616a8e..8a0046b 100644
  			});
  
  			return Ok(undefined);
-@@ -600,23 +1138,222 @@ export const commands = {
+@@ -600,23 +1143,222 @@ export const commands = {
   * This flexibility allows different recording methods to control ID generation at the
   * appropriate point in their respective pipelines.
   */
@@ -38541,7 +38546,7 @@ index b616a8e..8a0046b 100644
  		id: newRecordingId,
  		title: '',
  		subtitle: '',
-@@ -624,8 +1361,17 @@ async function processRecordingPipeline({
+@@ -624,8 +1366,17 @@ async function processRecordingPipeline({
  		createdAt: now,
  		updatedAt: now,
  		transcribedText: '',
@@ -38561,7 +38566,7 @@ index b616a8e..8a0046b 100644
  
  	const { error: createRecordingError } = await db.recordings.create.execute({
  		recording,
-@@ -633,10 +1379,15 @@ async function processRecordingPipeline({
+@@ -633,10 +1384,15 @@ async function processRecordingPipeline({
  	});
  
  	if (createRecordingError) {
@@ -38578,7 +38583,7 @@ index b616a8e..8a0046b 100644
  			description: createRecordingError.message,
  			action: { type: 'more-details', error: createRecordingError },
  		});
-@@ -649,51 +1400,135 @@ async function processRecordingPipeline({
+@@ -649,51 +1405,135 @@ async function processRecordingPipeline({
  		description: completionDescription,
  	});
  
@@ -38730,7 +38735,7 @@ index b616a8e..8a0046b 100644
  			description: getTransformationError.message,
  			action: {
  				type: 'more-details',
-@@ -703,10 +1538,32 @@ async function processRecordingPipeline({
+@@ -703,10 +1543,32 @@ async function processRecordingPipeline({
  		return;
  	}
  
@@ -38766,7 +38771,7 @@ index b616a8e..8a0046b 100644
  			description:
  				'No matching transformation found. Please select a different transformation.',
  			action: {
-@@ -718,37 +1575,233 @@ async function processRecordingPipeline({
+@@ -718,37 +1580,233 @@ async function processRecordingPipeline({
  		return;
  	}
  
@@ -48205,10 +48210,10 @@ index 127b063..93ba38f 100644
  	</div>
  </div>
 diff --git a/apps/whispering/src/routes/(app)/(config)/settings/api-keys/+page.svelte b/apps/whispering/src/routes/(app)/(config)/settings/api-keys/+page.svelte
-index 4bbec21..8559200 100644
+index 4bbec21..69e649c 100644
 --- a/apps/whispering/src/routes/(app)/(config)/settings/api-keys/+page.svelte
 +++ b/apps/whispering/src/routes/(app)/(config)/settings/api-keys/+page.svelte
-@@ -1,100 +1,443 @@
+@@ -1,100 +1,447 @@
  <script lang="ts">
 +	import { onMount } from 'svelte';
 +	import { confirmationDialog } from '$lib/components/ConfirmationDialog.svelte';
@@ -48536,6 +48541,8 @@ index 4bbec21..8559200 100644
 +							onSetDefault={(ref) => providers.setActivePolishModel(ref)}
 +							onSetFallback={(ref) => providers.setFallbackPolishModel(ref)}
 +							onSetExtractor={(ref) => providers.setActiveExtractorModel(ref)}
++							onUpdateModel={(c, model) =>
++								providers.upsertModelOnCard(c.id, model)}
 +						/>
 +					{/each}
 +				{:else}
@@ -48579,6 +48586,8 @@ index 4bbec21..8559200 100644
 +										providers.setFallbackPolishModel(ref)}
 +									onSetExtractor={(ref) =>
 +										providers.setActiveExtractorModel(ref)}
++									onUpdateModel={(c, model) =>
++										providers.upsertModelOnCard(c.id, model)}
 +								/>
 +							{/each}
 +						</Collapsible.Content>
@@ -55862,3 +55871,114 @@ index 03c49cf..8b350a1 100644
  						description: 'Transforming your clipboard text...',
  					});
  
+diff --git a/packages/ui/src/app.css b/packages/ui/src/app.css
+index 9a7b42e..81d4e1c 100644
+--- a/packages/ui/src/app.css
++++ b/packages/ui/src/app.css
+@@ -29,8 +29,8 @@
+ 
+ :root {
+ 	--font-sans:
+-		"Manrope Variable", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+-		Roboto, sans-serif;
++		"Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "Manrope Variable",
++		system-ui, -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+ 	--radius: 0.625rem;
+ 	--background: oklch(1 0 0);
+ 	--foreground: oklch(0.129 0.042 264.695);
+@@ -68,7 +68,9 @@
+ }
+ 
+ .dark {
+-	--font-sans: "Manrope Variable", sans-serif;
++	--font-sans:
++		"Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "Manrope Variable",
++		system-ui, -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+ 	--background: oklch(0.129 0.042 264.695);
+ 	--foreground: oklch(0.984 0.003 247.858);
+ 	--card: oklch(0.208 0.042 265.755);
+diff --git a/packages/ui/src/button/button.svelte b/packages/ui/src/button/button.svelte
+index 3b4406e..fa50787 100644
+--- a/packages/ui/src/button/button.svelte
++++ b/packages/ui/src/button/button.svelte
+@@ -70,7 +70,7 @@
+ 	}: ButtonProps = $props();
+ </script>
+ 
+-{#snippet buttonContent(tooltipProps?: Record)}
++{#snippet buttonContent(tooltipProps?: Record<string, unknown>)}
+ 	{#if href}
+ 		<a
+ 			bind:this={ref}
+diff --git a/packages/ui/src/copy-button/types.ts b/packages/ui/src/copy-button/types.ts
+index ae8e7a4..c0a41c6 100644
+--- a/packages/ui/src/copy-button/types.ts
++++ b/packages/ui/src/copy-button/types.ts
+@@ -4,8 +4,7 @@
+ */
+ 
+ import type { Snippet } from 'svelte';
+-import type { HTMLButtonAttributes } from 'svelte/elements';
+-import type { ButtonSize, ButtonVariant } from '#/button';
++import type { ButtonProps, ButtonSize, ButtonVariant } from '#/button';
+ import type { UseClipboard } from '#/hooks/use-clipboard.svelte';
+ 
+ export type CopyFn = (text: string) => Promise<void>;
+@@ -24,4 +23,4 @@ export type CopyButtonPropsWithoutHTML = {
+ };
+ 
+ export type CopyButtonProps = CopyButtonPropsWithoutHTML &
+-	Omit<HTMLButtonAttributes, 'children'>;
++	Omit<ButtonProps, 'children' | 'href' | 'ref'>;
+diff --git a/packages/ui/src/kbd/kbd.svelte b/packages/ui/src/kbd/kbd.svelte
+index 06a59e9..5e38666 100644
+--- a/packages/ui/src/kbd/kbd.svelte
++++ b/packages/ui/src/kbd/kbd.svelte
+@@ -14,7 +14,7 @@
+ 	bind:this={ref}
+ 	data-slot="kbd"
+ 	class={cn(
+-		'bg-muted text-muted-foreground pointer-events-none inline-flex h-5 w-fit min-w-5 select-none items-center justify-center gap-1 rounded-sm px-1 font-sans text-xs font-medium',
++		'bg-muted text-muted-foreground pointer-events-none inline-flex h-5 w-fit min-w-5 shrink-0 select-none items-center justify-center gap-1 whitespace-nowrap rounded-sm px-1.5 font-sans text-xs font-medium leading-none',
+ 		"[&_svg:not([class*='size-'])]:size-3",
+ 		'[[data-slot=tooltip-content]_&]:bg-background/20 [[data-slot=tooltip-content]_&]:text-background dark:[[data-slot=tooltip-content]_&]:bg-background/10',
+ 		className,
+diff --git a/packages/ui/src/link/link.svelte b/packages/ui/src/link/link.svelte
+index 4996010..6e78deb 100644
+--- a/packages/ui/src/link/link.svelte
++++ b/packages/ui/src/link/link.svelte
+@@ -22,7 +22,7 @@
+ 	let { children, class: className, tooltip, ...rest }: LinkProps = $props();
+ </script>
+ 
+-{#snippet linkContent(tooltipProps?: Record)}
++{#snippet linkContent(tooltipProps?: Record<string, unknown>)}
+ 	<a
+ 		{...rest}
+ 		{...tooltipProps}
+diff --git a/packages/ui/src/sidebar/sidebar-menu-button.svelte b/packages/ui/src/sidebar/sidebar-menu-button.svelte
+index ca2366a..0bd363e 100644
+--- a/packages/ui/src/sidebar/sidebar-menu-button.svelte
++++ b/packages/ui/src/sidebar/sidebar-menu-button.svelte
+@@ -75,7 +75,7 @@
+ 	});
+ </script>
+ 
+-{#snippet Button({ props }: { props?: Record })}
++{#snippet Button({ props }: { props?: Record<string, unknown> })}
+ 	{@const mergedProps = mergeProps(buttonProps, props)}
+ 	{#if child}
+ 		{@render child({ props: mergedProps })}
+diff --git a/packages/ui/src/textarea/textarea.svelte b/packages/ui/src/textarea/textarea.svelte
+index f120455..1024080 100644
+--- a/packages/ui/src/textarea/textarea.svelte
++++ b/packages/ui/src/textarea/textarea.svelte
+@@ -19,7 +19,7 @@
+ 	bind:this={ref}
+ 	data-slot={dataSlot}
+ 	class={cn(
+-		'border-input placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 field-sizing-content shadow-xs flex min-h-16 w-full rounded-md border bg-transparent px-3 py-2 text-base outline-none transition-[color,box-shadow] focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 md:text-sm',
++		'border-input placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 field-sizing-content shadow-xs flex min-h-16 w-full rounded-md border bg-transparent px-3 py-2 text-base leading-relaxed outline-none transition-[color,box-shadow] focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 md:text-sm',
+ 		className,
+ 	)}
+ 	bind:value

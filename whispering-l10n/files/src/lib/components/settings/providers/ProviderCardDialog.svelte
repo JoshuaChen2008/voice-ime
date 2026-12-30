@@ -14,6 +14,7 @@
 	import { rpc } from '$lib/query';
 	import {
 		type ApiProtocol,
+		type CardThinkingEffort,
 		type CardThinkingMode,
 		clampTimeoutMs,
 		cloneProviderCard,
@@ -21,14 +22,18 @@
 		DEFAULT_PROVIDER_TIMEOUT_MS,
 		type DiscoveredModel,
 		fetchProviderModels,
-		formatThinkingOffPatchPreview,
+		formatThinkingPatchPreview,
 		getProviderPreset,
 		isLoopbackUrl,
 		type ModelProfile,
+		type ModelThinkingEffort,
 		type ModelThinkingMode,
+		type PresetRecommendedModel,
 		parseExtraBodyJson,
 		type ProviderCard,
 		resolveCompletionEndpoint,
+		resolveEffectiveThinkingEffort,
+		resolveEffectiveThinkingMode,
 		testProviderConnection,
 		type ThinkingOffStrategy,
 		validateExtraHeader,
@@ -73,6 +78,9 @@
 	let apiKey = $state(initialCard.apiKey);
 	let showApiKey = $state(false);
 	let thinkingMode = $state<CardThinkingMode>(initialCard.thinkingMode);
+	let thinkingEffort = $state<CardThinkingEffort>(
+		initialCard.thinkingEffort ?? 'default',
+	);
 	let thinkingOffStrategy = $state<ThinkingOffStrategy>(
 		initialCard.thinkingOffStrategy,
 	);
@@ -129,7 +137,13 @@
 	);
 
 	const thinkingPatchPreview = $derived(
-		formatThinkingOffPatchPreview(protocol, thinkingOffStrategy),
+		formatThinkingPatchPreview({
+			protocol,
+			strategy: thinkingOffStrategy,
+			mode: thinkingMode,
+			effort: thinkingEffort,
+			modelId: models[0]?.id,
+		}),
 	);
 
 	const existingModelIds = $derived(new Set(models.map((m) => m.id)));
@@ -163,24 +177,67 @@
 	}[] = [
 		{
 			value: 'enable_thinking_false',
-			label: 'enable_thinking: false (DashScope / Qwen / SiliconFlow)',
+			label: 'enable_thinking (DashScope / Qwen / SiliconFlow)',
 		},
 		{
 			value: 'thinking_type_disabled',
-			label: 'thinking.type = disabled (Volcengine Ark / Zhipu GLM)',
+			label: 'thinking.type (Volcengine Ark / Zhipu GLM / DeepSeek)',
 		},
 		{
 			value: 'reasoning_effort_none',
-			label: 'reasoning_effort: none (OpenAI / OpenRouter / Gemini)',
+			label: 'reasoning_effort (OpenAI / OpenRouter / Groq)',
 		},
 		{
 			value: 'reasoning_effort_low',
-			label: 'reasoning_effort: low (Reasoning models rejecting none)',
+			label: 'reasoning_effort: low fallback (xAI Grok)',
 		},
 		{
 			value: 'chat_template_kwargs_false',
-			label: 'chat_template_kwargs.enable_thinking: false (vLLM / SGLang)',
+			label: 'chat_template_kwargs.enable_thinking (vLLM / SGLang)',
 		},
+	];
+
+	const CARD_THINKING_MODE_OPTIONS: readonly {
+		value: CardThinkingMode;
+		label: string;
+	}[] = [
+		{ value: 'default', label: 'Provider default (pure payload)' },
+		{ value: 'on', label: 'Enable thinking' },
+		{ value: 'off', label: 'Disable thinking (lower latency)' },
+	];
+
+	const CARD_EFFORT_OPTIONS: readonly {
+		value: CardThinkingEffort;
+		label: string;
+	}[] = [
+		{ value: 'default', label: 'Model default level' },
+		{ value: 'low', label: 'Low (Fast polish)' },
+		{ value: 'medium', label: 'Medium' },
+		{ value: 'high', label: 'High' },
+		{ value: 'xhigh', label: 'XHigh' },
+	];
+
+	const MODEL_THINKING_MODE_OPTIONS: readonly {
+		value: ModelThinkingMode;
+		label: string;
+	}[] = [
+		{ value: 'inherit', label: 'Follow card' },
+		{ value: 'default', label: 'Server default' },
+		{ value: 'on', label: 'Thinking on' },
+		{ value: 'off', label: 'Thinking off' },
+	];
+
+	const MODEL_EFFORT_OPTIONS: readonly {
+		value: ModelThinkingEffort;
+		label: string;
+		shortLabel: string;
+	}[] = [
+		{ value: 'inherit', label: 'Follow card level', shortLabel: 'Default level' },
+		{ value: 'default', label: 'Model default level', shortLabel: 'Default level' },
+		{ value: 'low', label: 'Low', shortLabel: 'Low' },
+		{ value: 'medium', label: 'Medium', shortLabel: 'Medium' },
+		{ value: 'high', label: 'High', shortLabel: 'High' },
+		{ value: 'xhigh', label: 'XHigh', shortLabel: 'XHigh' },
 	];
 
 	function buildDraftCard(): { ok: true; card: ProviderCard } | { ok: false; error: string } {
@@ -237,6 +294,9 @@
 			if (m.thinkingMode && m.thinkingMode !== 'inherit') {
 				cleanModel.thinkingMode = m.thinkingMode;
 			}
+			if (m.thinkingEffort && m.thinkingEffort !== 'inherit') {
+				cleanModel.thinkingEffort = m.thinkingEffort;
+			}
 			if (parsedModelBody.value) {
 				cleanModel.extraBody = parsedModelBody.value;
 			}
@@ -259,7 +319,8 @@
 			apiKey,
 			enabled: initialCard.enabled,
 			models: sanitizedModels,
-			thinkingMode: protocol === 'anthropic' ? 'default' : thinkingMode,
+			thinkingMode,
+			...(thinkingEffort !== 'default' ? { thinkingEffort } : {}),
 			thinkingOffStrategy,
 			...(Object.keys(extraHeaders).length > 0 ? { extraHeaders } : {}),
 			...(parsedCardBody.value ? { extraBody: parsedCardBody.value } : {}),
@@ -300,11 +361,20 @@
 		}
 	}
 
-	function addRecommendedModel(item: { id: string; label?: string }) {
+	function addRecommendedModel(item: PresetRecommendedModel) {
 		if (existingModelIds.has(item.id)) return;
 		models = [
 			...models,
-			item.label ? { id: item.id, label: item.label } : { id: item.id },
+			{
+				id: item.id,
+				...(item.label ? { label: item.label } : {}),
+				...(item.thinkingMode && item.thinkingMode !== 'inherit'
+					? { thinkingMode: item.thinkingMode }
+					: {}),
+				...(item.thinkingEffort && item.thinkingEffort !== 'inherit'
+					? { thinkingEffort: item.thinkingEffort }
+					: {}),
+			},
 		];
 	}
 
@@ -335,6 +405,25 @@
 		models = models.map((m) =>
 			m.id === modelId ? { ...m, thinkingMode: mode } : m,
 		);
+	}
+
+	function updateModelEffort(modelId: string, effort: ModelThinkingEffort) {
+		models = models.map((m) => {
+			if (m.id !== modelId) return m;
+			const effectiveMode = resolveEffectiveThinkingMode(
+				{ thinkingMode },
+				m,
+			);
+			const shouldAutoEnable =
+				effectiveMode === 'off' &&
+				effort !== 'inherit' &&
+				effort !== 'default';
+			return {
+				...m,
+				...(shouldAutoEnable ? { thinkingMode: 'on' as const } : {}),
+				thinkingEffort: effort,
+			};
+		});
 	}
 
 	function updateModelLabel(modelId: string, label: string) {
@@ -575,7 +664,7 @@
 							>
 								<span class="inline-flex items-center gap-1.5">
 									<SlidersHorizontalIcon class="size-3.5" />
-									Advanced Options (Thinking Control, Headers, Extra Body)
+									Advanced Options (Thinking & Level, Headers, Extra Body)
 								</span>
 								<ChevronDownIcon
 									class={advancedOpen
@@ -586,93 +675,119 @@
 						{/snippet}
 					</Collapsible.Trigger>
 					<Collapsible.Content class="mt-3 space-y-4 rounded-lg border border-border/70 p-4">
-						{#if protocol === 'anthropic'}
-							<p class="text-xs text-muted-foreground">
-								Anthropic Messages API keeps extended thinking disabled by default unless requested explicitly.
-							</p>
-						{:else}
-							<div class="grid gap-3 sm:grid-cols-2">
-								<Field.Field>
-									<Field.Label for="card-thinking-mode">
-										Default Thinking Behavior
+						<div class="grid gap-3 sm:grid-cols-2">
+							<Field.Field>
+								<Field.Label for="card-thinking-mode">
+									Default Thinking Behavior
+								</Field.Label>
+								<Select.Root
+									type="single"
+									value={thinkingMode}
+									onValueChange={(v) => {
+										if (v === 'default' || v === 'on' || v === 'off') {
+											thinkingMode = v;
+										}
+									}}
+								>
+									<Select.Trigger id="card-thinking-mode" class="w-full">
+										{CARD_THINKING_MODE_OPTIONS.find(
+											(o) => o.value === thinkingMode,
+										)?.label}
+									</Select.Trigger>
+									<Select.Content>
+										{#each CARD_THINKING_MODE_OPTIONS as opt (opt.value)}
+											<Select.Item value={opt.value} label={opt.label} />
+										{/each}
+									</Select.Content>
+								</Select.Root>
+							</Field.Field>
+
+							<Field.Field>
+								<Field.Label for="card-thinking-effort">
+									Default Thinking Level
+								</Field.Label>
+								<Select.Root
+									type="single"
+									disabled={thinkingMode === 'off'}
+									value={thinkingEffort}
+									onValueChange={(v) => {
+										if (
+											v === 'default' ||
+											v === 'low' ||
+											v === 'medium' ||
+											v === 'high' ||
+											v === 'xhigh'
+										) {
+											thinkingEffort = v;
+										}
+									}}
+								>
+									<Select.Trigger id="card-thinking-effort" class="w-full">
+										{thinkingMode === 'off'
+											? 'Disabled when thinking is off'
+											: CARD_EFFORT_OPTIONS.find(
+													(o) => o.value === thinkingEffort,
+												)?.label}
+									</Select.Trigger>
+									<Select.Content>
+										{#each CARD_EFFORT_OPTIONS as opt (opt.value)}
+											<Select.Item value={opt.value} label={opt.label} />
+										{/each}
+									</Select.Content>
+								</Select.Root>
+							</Field.Field>
+
+							{#if protocol === 'openai-compatible'}
+								<Field.Field class="sm:col-span-2">
+									<Field.Label for="card-thinking-strategy">
+										Thinking Parameter Dialect
 									</Field.Label>
 									<Select.Root
 										type="single"
-										value={thinkingMode}
+										value={thinkingOffStrategy}
 										onValueChange={(v) => {
-											if (v === 'default' || v === 'off') thinkingMode = v;
+											if (
+												v === 'enable_thinking_false' ||
+												v === 'thinking_type_disabled' ||
+												v === 'reasoning_effort_none' ||
+												v === 'reasoning_effort_low' ||
+												v === 'chat_template_kwargs_false'
+											) {
+												thinkingOffStrategy = v;
+											}
 										}}
 									>
-										<Select.Trigger id="card-thinking-mode" class="w-full">
-											{thinkingMode === 'off'
-												? 'Disable thinking (lower latency)'
-												: 'Provider default (pure payload)'}
+										<Select.Trigger id="card-thinking-strategy" class="w-full">
+											<span class="truncate">
+												{STRATEGY_OPTIONS.find(
+													(s) => s.value === thinkingOffStrategy,
+												)?.label}
+											</span>
 										</Select.Trigger>
 										<Select.Content>
-											<Select.Item
-												value="default"
-												label="Provider default (pure payload)"
-											/>
-											<Select.Item
-												value="off"
-												label="Disable thinking (lower latency)"
-											/>
+											{#each STRATEGY_OPTIONS as opt (opt.value)}
+												<Select.Item value={opt.value} label={opt.label} />
+											{/each}
 										</Select.Content>
 									</Select.Root>
 								</Field.Field>
-
-								{#if protocol === 'openai-compatible'}
-									<Field.Field>
-										<Field.Label for="card-thinking-strategy">
-											Thinking-Off Parameter Dialect
-										</Field.Label>
-										<Select.Root
-											type="single"
-											value={thinkingOffStrategy}
-											onValueChange={(v) => {
-												if (
-													v === 'enable_thinking_false' ||
-													v === 'thinking_type_disabled' ||
-													v === 'reasoning_effort_none' ||
-													v === 'reasoning_effort_low' ||
-													v === 'chat_template_kwargs_false'
-												) {
-													thinkingOffStrategy = v;
-												}
-											}}
-										>
-											<Select.Trigger id="card-thinking-strategy" class="w-full">
-												<span class="truncate">
-													{STRATEGY_OPTIONS.find(
-														(s) => s.value === thinkingOffStrategy,
-													)?.label}
-												</span>
-											</Select.Trigger>
-											<Select.Content>
-												{#each STRATEGY_OPTIONS as opt (opt.value)}
-													<Select.Item value={opt.value} label={opt.label} />
-												{/each}
-											</Select.Content>
-										</Select.Root>
-									</Field.Field>
-								{/if}
-							</div>
-
-							{#if thinkingMode === 'off' && thinkingPatchPreview}
-								<p class="text-xs text-muted-foreground">
-									Injected into request body:
-									<code
-										data-no-translate
-										class="ml-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground"
-									>
-										{thinkingPatchPreview}
-									</code>
-								</p>
-							{:else if protocol === 'google-gemini'}
-								<p class="text-xs text-muted-foreground">
-									Note: Some Gemini Pro reasoning models reject thinkingBudget = 0.
-								</p>
 							{/if}
+						</div>
+
+						{#if thinkingPatchPreview}
+							<p class="text-xs text-muted-foreground">
+								Injected into request body:
+								<code
+									data-no-translate
+									class="ml-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground"
+								>
+									{thinkingPatchPreview}
+								</code>
+							</p>
+						{:else if protocol === 'google-gemini'}
+							<p class="text-xs text-muted-foreground">
+								Note: Some Gemini Pro reasoning models reject thinkingBudget = 0.
+							</p>
 						{/if}
 
 						<Field.Field>
@@ -933,6 +1048,23 @@
 						{#each models as model, index (model.id)}
 							{@const mTest = modelTestResults[model.id]}
 							{@const isExpanded = expandedModelId === model.id}
+							{@const modelMode = model.thinkingMode ?? 'inherit'}
+							{@const modelEffort = model.thinkingEffort ?? 'inherit'}
+							{@const effectiveModelMode = resolveEffectiveThinkingMode(
+								{ thinkingMode },
+								model,
+							)}
+							{@const effectiveModelEffort = resolveEffectiveThinkingEffort(
+								{ thinkingMode, thinkingEffort },
+								model,
+							)}
+							{@const modelThinkingPreview = formatThinkingPatchPreview({
+								protocol,
+								strategy: thinkingOffStrategy,
+								mode: effectiveModelMode,
+								effort: effectiveModelEffort,
+								modelId: model.id,
+							})}
 							<div class="p-2.5">
 								<div class="flex flex-wrap items-center gap-2">
 									<div class="flex shrink-0 items-center gap-0.5">
@@ -960,14 +1092,22 @@
 										</Button>
 									</div>
 
-									<div class="min-w-0 flex-1">
-										<div class="flex flex-wrap items-center gap-2">
+									<div class="min-w-[140px] flex-1">
+										<div class="flex flex-wrap items-center gap-1.5">
 											<span
 												data-no-translate
 												class="truncate font-mono text-xs font-medium text-foreground"
 											>
 												{model.id}
 											</span>
+											{#if model.label && model.label !== model.id}
+												<span
+													data-no-translate
+													class="truncate text-[11px] text-muted-foreground"
+												>
+													({model.label})
+												</span>
+											{/if}
 											{#if mTest?.ok}
 												<span
 													data-no-translate
@@ -988,7 +1128,85 @@
 										</div>
 									</div>
 
-									<div class="flex shrink-0 items-center gap-1">
+									<!-- Inline zero-JSON Thinking Mode + Thinking Level controls -->
+									<div class="flex flex-wrap items-center gap-1.5">
+										<Select.Root
+											type="single"
+											value={modelMode}
+											onValueChange={(v) => {
+												if (
+													v === 'inherit' ||
+													v === 'default' ||
+													v === 'on' ||
+													v === 'off'
+												) {
+													updateModelThinking(model.id, v);
+												}
+											}}
+										>
+											<Select.Trigger
+												aria-label="Thinking mode"
+												class="h-7 w-[104px] px-2 text-xs"
+											>
+												<span class="truncate">
+													{MODEL_THINKING_MODE_OPTIONS.find(
+														(o) => o.value === modelMode,
+													)?.label}
+												</span>
+											</Select.Trigger>
+											<Select.Content>
+												{#each MODEL_THINKING_MODE_OPTIONS as opt (opt.value)}
+													<Select.Item value={opt.value} label={opt.label} />
+												{/each}
+											</Select.Content>
+										</Select.Root>
+
+										<Select.Root
+											type="single"
+											disabled={effectiveModelMode === 'off'}
+											value={modelEffort}
+											onValueChange={(v) => {
+												if (
+													v === 'inherit' ||
+													v === 'default' ||
+													v === 'low' ||
+													v === 'medium' ||
+													v === 'high' ||
+													v === 'xhigh'
+												) {
+													updateModelEffort(model.id, v);
+												}
+											}}
+										>
+											<Select.Trigger
+												aria-label="Thinking level"
+												class="h-7 w-[112px] px-2 text-xs"
+											>
+												{#if effectiveModelMode === 'off'}
+													<span class="truncate text-muted-foreground">
+														Thinking off
+													</span>
+												{:else if modelEffort === 'inherit' && thinkingEffort !== 'default'}
+													<span class="truncate">
+														{MODEL_EFFORT_OPTIONS.find(
+															(o) => o.value === thinkingEffort,
+														)?.shortLabel}
+													</span>
+												{:else}
+													<span class="truncate">
+														{MODEL_EFFORT_OPTIONS.find(
+															(o) => o.value === modelEffort,
+														)?.shortLabel}
+													</span>
+												{/if}
+											</Select.Trigger>
+											<Select.Content>
+												{#each MODEL_EFFORT_OPTIONS as opt (opt.value)}
+													<Select.Item value={opt.value} label={opt.label} />
+												{/each}
+											</Select.Content>
+										</Select.Root>
+
 										<Button
 											type="button"
 											size="sm"
@@ -1041,44 +1259,25 @@
 											/>
 										</label>
 
-										{#if protocol !== 'anthropic'}
-											<div class="grid gap-1 text-xs">
-												<span class="text-muted-foreground">
-													Thinking override
-												</span>
-												<Select.Root
-													type="single"
-													value={model.thinkingMode ?? 'inherit'}
-													onValueChange={(v) => {
-														if (v === 'inherit' || v === 'default' || v === 'off') {
-															updateModelThinking(model.id, v);
-														}
-													}}
-												>
-													<Select.Trigger class="h-8 w-full text-xs">
-														{(model.thinkingMode ?? 'inherit') === 'inherit'
-															? 'Follow card default'
-															: model.thinkingMode === 'off'
-																? 'Disable thinking'
-																: 'Provider default'}
-													</Select.Trigger>
-													<Select.Content>
-														<Select.Item
-															value="inherit"
-															label="Follow card default"
-														/>
-														<Select.Item
-															value="default"
-															label="Provider default"
-														/>
-														<Select.Item
-															value="off"
-															label="Disable thinking"
-														/>
-													</Select.Content>
-												</Select.Root>
+										<div class="grid gap-1 text-xs">
+											<span class="text-muted-foreground">
+												Effective thinking payload
+											</span>
+											<div class="flex h-8 items-center rounded-md border border-border/70 bg-muted/40 px-2.5">
+												{#if modelThinkingPreview}
+													<code
+														data-no-translate
+														class="truncate font-mono text-[11px] text-foreground"
+													>
+														{modelThinkingPreview}
+													</code>
+												{:else}
+													<span class="truncate text-muted-foreground">
+														None (uses server default)
+													</span>
+												{/if}
 											</div>
-										{/if}
+										</div>
 
 										<label class="grid gap-1 text-xs sm:col-span-2">
 											<span class="text-muted-foreground">

@@ -1175,6 +1175,11 @@ const EXACT: Record<string, string> = {
 	'Local Ollama OpenAI-compatible server': '本机 Ollama 服务（127.0.0.1:11434）',
 	'Local LM Studio server on port 1234': '本机 LM Studio 服务（127.0.0.1:1234）',
 	'Thinking off': '关思考',
+	'Thinking on': '开思考',
+	Thinking: '思考',
+	Level: '等级',
+	Follow: '跟随',
+	On: '开启',
 	'No-think': '无思考',
 	'Base URL not set': '未填写接口地址',
 	'More provider actions': '更多操作',
@@ -1219,12 +1224,36 @@ const EXACT: Record<string, string> = {
 		'仅保存在本机，不会写入润色模式文件。',
 	'Advanced Options (Thinking Control, Headers, Extra Body)':
 		'高级选项（关闭思考模式、自定义请求头、额外请求体）',
+	'Advanced Options (Thinking & Level, Headers, Extra Body)':
+		'高级选项（思考开关与等级、自定义请求头、额外参数）',
 	'Anthropic Messages API keeps extended thinking disabled by default unless requested explicitly.':
 		'Anthropic Messages 协议默认不开启扩展思考，无需附加关闭参数。',
 	'Default Thinking Behavior': '默认思考模式',
+	'Default Thinking Level': '默认思考等级',
 	'Provider default (pure payload)': '遵循服务端默认（不附加额外参数）',
+	'Enable thinking': '开启思考模式',
 	'Disable thinking (lower latency)': '关闭思考模式（降低润色等待）',
+	'Disabled when thinking is off': '关闭思考时不可用',
+	'Model default level': '模型默认等级',
+	'Default level': '默认等级',
+	'Follow card level': '跟随卡片默认等级',
+	'Low (Fast polish)': '低 (Low · 推荐润色)',
+	Low: '低 (Low)',
+	Medium: '中 (Medium)',
+	High: '高 (High)',
+	XHigh: '极高 (XHigh)',
 	'Thinking-Off Parameter Dialect': '关闭思考参数格式',
+	'Thinking Parameter Dialect': '思考参数格式',
+	'enable_thinking (DashScope / Qwen / SiliconFlow)':
+		'enable_thinking 开关（阿里云百炼 / Qwen / 硅基流动）',
+	'thinking.type (Volcengine Ark / Zhipu GLM / DeepSeek)':
+		'thinking.type 开关（火山方舟 / 智谱 GLM / DeepSeek）',
+	'reasoning_effort (OpenAI / OpenRouter / Groq)':
+		'reasoning_effort 等级（OpenAI / OpenRouter / Groq）',
+	'reasoning_effort: low fallback (xAI Grok)':
+		'reasoning_effort: low 兜底（xAI Grok 等不支持 none）',
+	'chat_template_kwargs.enable_thinking (vLLM / SGLang)':
+		'chat_template_kwargs.enable_thinking（vLLM / SGLang）',
 	'Injected into request body:': '请求体将附加参数：',
 	'Note: Some Gemini Pro reasoning models reject thinkingBudget = 0.':
 		'提示：部分 Gemini Pro 推理模型不支持将 thinkingBudget 设为 0。',
@@ -1250,8 +1279,14 @@ const EXACT: Record<string, string> = {
 	'Optional display name': '可选友好名称',
 	'Thinking override': '单独覆盖思考设置',
 	'Follow card default': '跟随此配置默认',
+	'Follow card': '跟随默认',
+	'Server default': '服务端默认',
 	'Provider default': '服务端默认',
 	'Disable thinking': '关闭思考',
+	'Thinking mode': '思考开关',
+	'Thinking level': '思考等级',
+	'Effective thinking payload': '实际注入的思考参数',
+	'None (uses server default)': '不附加额外思考参数（遵循服务端默认）',
 	'Per-model extra body JSON (optional)': '单模型额外请求体 JSON（可选）',
 	'Add at least one model ID above or click "Fetch models" to load from the server.':
 		'请在上方手动输入模型 ID，或点击“获取模型”自动拉取。',

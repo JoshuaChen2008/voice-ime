@@ -12,6 +12,7 @@ import {
 	extractDisplayHost,
 	fetchProviderModels,
 	getProviderPreset,
+	inferPresetFromBaseUrl,
 	isLoopbackUrl,
 	materializeTransformationSteps,
 	parseExtraBodyJson,
@@ -263,6 +264,161 @@ describe('Request payload purity, thinking dialects, extraBody & header guards',
 		expect(geminiPayload.body.generationConfig).toEqual({
 			thinkingConfig: { thinkingBudget: 0 },
 		});
+	});
+
+	test('supports explicit thinking-on and thinkingEffort levels across Qwen/Bailian, OpenAI, Ark, Gemini, and Anthropic without manual JSON', () => {
+		// 1. Qwen / Bailian mixed per-model thinking (qwen3.7-max off, qwen3.8-flash on, qwen4-35b-a3b on + medium)
+		const qwenCard = makeCard({
+			baseUrl:
+				'https://llm-demo.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
+			thinkingMode: 'default',
+			thinkingOffStrategy: 'enable_thinking_false',
+			models: [
+				{ id: 'qwen3.7-max', thinkingMode: 'off', thinkingEffort: 'high' },
+				{ id: 'qwen3.8-flash', thinkingMode: 'on' },
+				{
+					id: 'qwen4-35b-a3b',
+					thinkingMode: 'on',
+					thinkingEffort: 'medium',
+				},
+			],
+		});
+
+		expect(inferPresetFromBaseUrl(qwenCard.baseUrl)?.id).toBe('dashscope');
+
+		// Off ignores stale thinkingEffort so conflicting params are never sent
+		const q37 = buildCompletionRequestPayload(
+			qwenCard,
+			'qwen3.7-max',
+			{ systemPrompt: 'sys', userPrompt: 'u' },
+			qwenCard.models[0],
+		);
+		expect(q37.body.enable_thinking).toBe(false);
+		expect(q37.body).not.toHaveProperty('reasoning_effort');
+
+		// On without specific effort sends { enable_thinking: true }
+		const q38 = buildCompletionRequestPayload(
+			qwenCard,
+			'qwen3.8-flash',
+			{ systemPrompt: 'sys', userPrompt: 'u' },
+			qwenCard.models[1],
+		);
+		expect(q38.body.enable_thinking).toBe(true);
+		expect(q38.body).not.toHaveProperty('reasoning_effort');
+
+		// On + medium effort sends { enable_thinking: true, reasoning_effort: 'medium' }
+		const q4 = buildCompletionRequestPayload(
+			qwenCard,
+			'qwen4-35b-a3b',
+			{ systemPrompt: 'sys', userPrompt: 'u' },
+			qwenCard.models[2],
+		);
+		expect(q4.body.enable_thinking).toBe(true);
+		expect(q4.body.reasoning_effort).toBe('medium');
+
+		// 2. OpenAI dialect (reasoning_effort_none) with mode='on' + effort='low' never leaks non-OpenAI enable_thinking
+		const openaiCard = makeCard({
+			baseUrl: 'https://api.openai.com/v1',
+			thinkingMode: 'on',
+			thinkingEffort: 'low',
+			thinkingOffStrategy: 'reasoning_effort_none',
+			models: [{ id: 'gpt-5-mini' }],
+		});
+		const oaBuilt = buildCompletionRequestPayload(
+			openaiCard,
+			'gpt-5-mini',
+			{ systemPrompt: 'sys', userPrompt: 'u' },
+			openaiCard.models[0],
+		);
+		expect(oaBuilt.body).not.toHaveProperty('enable_thinking');
+		expect(oaBuilt.body.reasoning_effort).toBe('low');
+
+		// 3. Volcengine Ark / GLM dialect (thinking_type_disabled) with mode='on' + effort='high'
+		const arkOnCard = makeCard({
+			thinkingMode: 'on',
+			thinkingEffort: 'high',
+			thinkingOffStrategy: 'thinking_type_disabled',
+		});
+		const arkOn = buildCompletionRequestPayload(arkOnCard, 'doubao-seed', {
+			systemPrompt: 'sys',
+			userPrompt: 'u',
+		});
+		expect(arkOn.body.thinking).toEqual({ type: 'enabled' });
+		expect(arkOn.body.reasoning_effort).toBe('high');
+
+		// 4. Google Gemini 2.5 (thinkingBudget) vs Gemini 4 (thinkingLevel)
+		const geminiEffortCard = makeCard({
+			protocol: 'google-gemini',
+			baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+			thinkingMode: 'on',
+			thinkingEffort: 'low',
+		});
+		const gem25 = buildCompletionRequestPayload(
+			geminiEffortCard,
+			'gemini-2.5-flash',
+			{ systemPrompt: 'sys', userPrompt: 'u' },
+		);
+		expect(gem25.body.generationConfig).toEqual({
+			thinkingConfig: { thinkingBudget: 1024 },
+		});
+
+		const gem4 = buildCompletionRequestPayload(
+			{ ...geminiEffortCard, thinkingEffort: 'medium' },
+			'gemini-4-flash',
+			{ systemPrompt: 'sys', userPrompt: 'u' },
+		);
+		expect(gem4.body.generationConfig).toEqual({
+			thinkingConfig: { thinkingLevel: 'MEDIUM' },
+		});
+
+		// 5. Anthropic Claude 4.5 (budget_tokens + max_tokens >= budget+4096) vs Claude 5 (adaptive + output_config.effort)
+		const claudeCard = makeCard({
+			protocol: 'anthropic',
+			baseUrl: 'https://api.anthropic.com',
+			thinkingMode: 'on',
+			thinkingEffort: 'high',
+		});
+		const claude45 = buildCompletionRequestPayload(
+			claudeCard,
+			'claude-sonnet-4-5',
+			{ systemPrompt: 'sys', userPrompt: 'u' },
+		);
+		expect(claude45.body.thinking).toEqual({
+			type: 'enabled',
+			budget_tokens: 8192,
+		});
+		expect(claude45.body.max_tokens).toBe(12288);
+
+		const claude5 = buildCompletionRequestPayload(
+			claudeCard,
+			'claude-sonnet-5',
+			{ systemPrompt: 'sys', userPrompt: 'u' },
+		);
+		expect(claude5.body.thinking).toEqual({ type: 'adaptive' });
+		expect(claude5.body.output_config).toEqual({ effort: 'high' });
+
+		// 6. Persistence roundtrip preserves card & per-model thinkingMode + thinkingEffort
+		const parsed = parseProviderRegistry({
+			version: 1,
+			cards: [
+				{
+					...qwenCard,
+					thinkingMode: 'on',
+					thinkingEffort: 'low',
+				},
+			],
+			activePolishModel: { providerId: qwenCard.id, modelId: 'qwen3.8-flash' },
+			fallbackPolishModel: null,
+			activeExtractorModel: null,
+			legacyMigrationCompleted: true,
+			migratedLegacyCardMap: {},
+			migratedLegacyGlobalKey: null,
+		});
+		expect(parsed.cards[0]?.thinkingMode).toBe('on');
+		expect(parsed.cards[0]?.thinkingEffort).toBe('low');
+		expect(parsed.cards[0]?.models[0]?.thinkingMode).toBe('off');
+		expect(parsed.cards[0]?.models[2]?.thinkingMode).toBe('on');
+		expect(parsed.cards[0]?.models[2]?.thinkingEffort).toBe('medium');
 	});
 
 	test('blocks protected protocol keys in extraBody validation and runtime assembly', () => {

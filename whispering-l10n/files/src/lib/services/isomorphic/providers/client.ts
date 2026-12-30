@@ -5,7 +5,7 @@ import {
 	type CompletionServiceError,
 } from '../completion/types';
 import {
-	buildThinkingOffPatch,
+	buildThinkingPatch,
 	clampTimeoutMs,
 	findCardAndModel,
 	isPlainObject,
@@ -14,6 +14,7 @@ import {
 	type ModelRef,
 	type ProviderCard,
 	type ProviderRegistryState,
+	resolveEffectiveThinkingEffort,
 	resolveEffectiveThinkingMode,
 	sanitizeExtraBody,
 	sanitizeExtraHeaders,
@@ -382,10 +383,17 @@ export function buildCompletionRequestPayload(
 		card,
 		modelProfile,
 	);
-	const thinkingPatch =
-		effectiveThinkingMode === 'off'
-			? buildThinkingOffPatch(card.protocol, card.thinkingOffStrategy)
-			: {};
+	const effectiveThinkingEffort = resolveEffectiveThinkingEffort(
+		card,
+		modelProfile,
+	);
+	const thinkingPatch = buildThinkingPatch({
+		protocol: card.protocol,
+		strategy: card.thinkingOffStrategy,
+		mode: effectiveThinkingMode,
+		effort: effectiveThinkingEffort,
+		modelId,
+	});
 	const cardExtra = sanitizeExtraBody(card.extraBody);
 	const modelExtra = sanitizeExtraBody(modelProfile?.extraBody);
 	const trimmedSystem = request.systemPrompt.trim();
@@ -420,6 +428,7 @@ export function buildCompletionRequestPayload(
 			}
 			const body: Record<string, unknown> = {
 				max_tokens: 4096,
+				...thinkingPatch,
 				...cardExtra,
 				...modelExtra,
 				model: modelId,

@@ -15,8 +15,12 @@
 		isSameModelRef,
 		type ModelProfile,
 		type ModelRef,
+		type ModelThinkingEffort,
+		type ModelThinkingMode,
 		type ProviderCard,
+		resolveEffectiveThinkingEffort,
 		resolveEffectiveThinkingMode,
+		type ThinkingEffortLevel,
 		testProviderConnection,
 	} from '$lib/services/isomorphic/providers';
 	import CheckIcon from '@lucide/svelte/icons/check';
@@ -41,6 +45,7 @@
 		onSetDefault,
 		onSetFallback,
 		onSetExtractor,
+		onUpdateModel,
 	}: {
 		card: ProviderCard;
 		activePolishModel: ModelRef | null;
@@ -53,7 +58,70 @@
 		onSetDefault: (ref: ModelRef) => void;
 		onSetFallback: (ref: ModelRef) => void;
 		onSetExtractor: (ref: ModelRef) => void;
+		onUpdateModel?: (card: ProviderCard, model: ModelProfile) => void;
 	} = $props();
+
+	const SHORT_EFFORT_BADGE: Record<ThinkingEffortLevel, string> = {
+		low: 'Low',
+		medium: 'Medium',
+		high: 'High',
+		xhigh: 'XHigh',
+	};
+
+	const POPOVER_MODE_PILLS: readonly {
+		value: ModelThinkingMode;
+		label: string;
+	}[] = [
+		{ value: 'inherit', label: 'Follow' },
+		{ value: 'default', label: 'Default' },
+		{ value: 'on', label: 'On' },
+		{ value: 'off', label: 'Off' },
+	];
+
+	const POPOVER_EFFORT_PILLS: readonly {
+		value: ModelThinkingEffort;
+		label: string;
+		noTranslate?: boolean;
+	}[] = [
+		{ value: 'inherit', label: 'Default' },
+		{ value: 'low', label: 'Low', noTranslate: true },
+		{ value: 'medium', label: 'Medium', noTranslate: true },
+		{ value: 'high', label: 'High', noTranslate: true },
+		{ value: 'xhigh', label: 'XHigh', noTranslate: true },
+	];
+
+	function handleQuickModelMode(model: ModelProfile, mode: ModelThinkingMode) {
+		if (!onUpdateModel) return;
+		const next: ModelProfile = { ...model };
+		if (mode === 'inherit') {
+			delete next.thinkingMode;
+		} else {
+			next.thinkingMode = mode;
+		}
+		onUpdateModel(card, next);
+	}
+
+	function handleQuickModelEffort(
+		model: ModelProfile,
+		effort: ModelThinkingEffort,
+	) {
+		if (!onUpdateModel) return;
+		const next: ModelProfile = { ...model };
+		const effectiveMode = resolveEffectiveThinkingMode(card, model);
+		if (
+			effectiveMode === 'off' &&
+			effort !== 'inherit' &&
+			effort !== 'default'
+		) {
+			next.thinkingMode = 'on';
+		}
+		if (effort === 'inherit') {
+			delete next.thinkingEffort;
+		} else {
+			next.thinkingEffort = effort;
+		}
+		onUpdateModel(card, next);
+	}
 
 	let testingCard = $state(false);
 	let cardTestState = $state<{
@@ -152,12 +220,34 @@
 					<Badge variant="outline" class="h-5 px-1.5 text-[11px] font-normal">
 						<span data-no-translate>{protocolLabel}</span>
 					</Badge>
-					{#if card.protocol !== 'anthropic' && card.thinkingMode === 'off'}
+					{#if card.thinkingMode === 'off'}
 						<Badge
 							variant="secondary"
 							class="h-5 px-1.5 text-[11px] font-normal text-muted-foreground"
 						>
 							Thinking off
+						</Badge>
+					{:else if card.thinkingMode === 'on'}
+						<Badge
+							variant="secondary"
+							class="h-5 px-1.5 text-[11px] font-normal text-[var(--voice-accent-ink)]"
+						>
+							<span>Thinking on</span>
+							{#if card.thinkingEffort && card.thinkingEffort !== 'default'}
+								<span data-no-translate class="ml-1 font-mono text-[10px]">
+									{SHORT_EFFORT_BADGE[card.thinkingEffort]}
+								</span>
+							{/if}
+						</Badge>
+					{:else if card.thinkingEffort && card.thinkingEffort !== 'default'}
+						<Badge
+							variant="secondary"
+							class="h-5 px-1.5 text-[11px] font-normal text-[var(--voice-accent-ink)]"
+						>
+							<span>Thinking</span>
+							<span data-no-translate class="ml-1 font-mono text-[10px]">
+								{SHORT_EFFORT_BADGE[card.thinkingEffort]}
+							</span>
 						</Badge>
 					{/if}
 				</div>
@@ -290,9 +380,8 @@
 			{@const isDefault = isSameModelRef(activePolishModel, ref)}
 			{@const isFallback = isSameModelRef(fallbackPolishModel, ref)}
 			{@const isExtractor = isSameModelRef(activeExtractorModel, ref)}
-			{@const modelThinkingOff =
-				card.protocol !== 'anthropic' &&
-				resolveEffectiveThinkingMode(card, model) === 'off'}
+			{@const effectiveMode = resolveEffectiveThinkingMode(card, model)}
+			{@const effectiveEffort = resolveEffectiveThinkingEffort(card, model)}
 			{@const rawModelTest = modelTestStates[model.id]}
 			{@const testRes =
 				rawModelTest?.updatedAt === card.updatedAt ? rawModelTest.result : null}
@@ -331,8 +420,28 @@
 									Extractor
 								</span>
 							{/if}
-							{#if modelThinkingOff && card.thinkingMode !== 'off'}
-								<span class="text-[10px] text-muted-foreground">No-think</span>
+							{#if effectiveMode === 'off' && (model.thinkingMode === 'off' || card.thinkingMode !== 'off')}
+								<span class="rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">
+									Thinking off
+								</span>
+							{:else if effectiveMode === 'on'}
+								<span class="inline-flex items-center gap-0.5 rounded bg-[var(--voice-accent)]/12 px-1.5 py-0.5 text-[10px] font-medium text-[var(--voice-accent-ink)]">
+									{#if effectiveEffort !== 'default'}
+										<span>Thinking</span>
+										<span data-no-translate class="font-mono">
+											{SHORT_EFFORT_BADGE[effectiveEffort]}
+										</span>
+									{:else}
+										<span>Thinking on</span>
+									{/if}
+								</span>
+							{:else if effectiveEffort !== 'default'}
+								<span class="inline-flex items-center gap-0.5 rounded bg-[var(--voice-accent)]/12 px-1.5 py-0.5 text-[10px] font-medium text-[var(--voice-accent-ink)]">
+									<span>Thinking</span>
+									<span data-no-translate class="font-mono">
+										{SHORT_EFFORT_BADGE[effectiveEffort]}
+									</span>
+								</span>
 							{/if}
 							{#if testRes?.ok}
 								<span
@@ -348,7 +457,7 @@
 					{/snippet}
 				</Popover.Trigger>
 
-				<Popover.Content align="start" class="w-60 p-1.5">
+				<Popover.Content align="start" class="w-72 p-1.5">
 					<div class="border-b border-border/60 px-2 py-1.5">
 						<div data-no-translate class="truncate font-mono text-xs font-medium">
 							{model.id}
@@ -359,6 +468,58 @@
 							</div>
 						{/if}
 					</div>
+
+					{#if onUpdateModel}
+						{@const selectedMode = model.thinkingMode ?? 'inherit'}
+						{@const selectedEffort =
+							model.thinkingEffort && model.thinkingEffort !== 'default'
+								? model.thinkingEffort
+								: 'inherit'}
+						<div class="space-y-1.5 border-b border-border/60 px-2 py-2">
+							<div class="flex items-center justify-between gap-1.5">
+								<span class="text-[11px] text-muted-foreground">Thinking</span>
+								<div class="inline-flex rounded-md border border-border/70 bg-muted/40 p-0.5">
+									{#each POPOVER_MODE_PILLS as pill (pill.value)}
+										<button
+											type="button"
+											onclick={() => handleQuickModelMode(model, pill.value)}
+											class={selectedMode === pill.value
+												? 'rounded px-1.5 py-0.5 text-[11px] font-medium bg-background text-foreground shadow-2xs'
+												: 'rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground'}
+										>
+											{pill.label}
+										</button>
+									{/each}
+								</div>
+							</div>
+
+							{#if effectiveMode !== 'off'}
+								<div class="flex items-center justify-between gap-1.5">
+									<span class="text-[11px] text-muted-foreground">Level</span>
+									<div class="inline-flex rounded-md border border-border/70 bg-muted/40 p-0.5">
+										{#each POPOVER_EFFORT_PILLS as pill (pill.value)}
+											<button
+												type="button"
+												onclick={() =>
+													handleQuickModelEffort(model, pill.value)}
+												class={selectedEffort === pill.value
+													? 'rounded px-1.5 py-0.5 text-[10.5px] font-medium bg-background text-foreground shadow-2xs'
+													: 'rounded px-1.5 py-0.5 text-[10.5px] text-muted-foreground hover:text-foreground'}
+											>
+												{#if pill.noTranslate}
+													<span data-no-translate class="font-mono">
+														{pill.label}
+													</span>
+												{:else}
+													{pill.label}
+												{/if}
+											</button>
+										{/each}
+									</div>
+								</div>
+							{/if}
+						</div>
+					{/if}
 
 					<div class="mt-1 flex flex-col gap-0.5">
 						<Button

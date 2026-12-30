@@ -3,8 +3,10 @@
 	import { Button } from '@epicenter/ui/button';
 	import * as Dialog from '@epicenter/ui/dialog';
 	import { Input } from '@epicenter/ui/input';
+	import { Link } from '@epicenter/ui/link';
 	import { Switch } from '@epicenter/ui/switch';
 	import { onMount, untrack } from 'svelte';
+	import { ProviderModelSelect } from '$lib/components/settings/providers';
 	import { rpc } from '$lib/query';
 	import {
 		getLexiconHttpStatus,
@@ -14,11 +16,19 @@
 		resolveDictionarySettings,
 		type DictionaryStore,
 	} from '$lib/services/isomorphic/dictionary/schema';
+	import type { ModelRef } from '$lib/services/isomorphic/providers';
+	import {
+		ensureProvidersMigrated,
+		providers,
+	} from '$lib/stores/providers.svelte';
 
 	let { store, close }: { store: DictionaryStore; close: () => void } =
 		$props();
 	let draft = $state(
 		untrack(() => resolveDictionarySettings(store.settings)),
+	);
+	let draftExtractorModel = $state<ModelRef | null>(
+		untrack(() => providers.value.activeExtractorModel),
 	);
 	let httpStatus = $state<LexiconHttpStatus | null>(null);
 	let showSnippet = $state(false);
@@ -33,6 +43,8 @@
 	});
 
 	onMount(async () => {
+		await ensureProvidersMigrated();
+		draftExtractorModel = providers.value.activeExtractorModel;
 		httpStatus = await getLexiconHttpStatus();
 	});
 
@@ -62,7 +74,10 @@
 			agentWritebackToken: draft.agentWritebackToken.trim(),
 		});
 		error = !!result.error;
-		if (!error) close();
+		if (!error) {
+			providers.setActiveExtractorModel(draftExtractorModel);
+			close();
+		}
 	}
 </script>
 
@@ -76,8 +91,8 @@
 		<Dialog.Header>
 			<Dialog.Title>Dictionary settings</Dialog.Title>
 			<Dialog.Description
-				>Extraction sends transcript text and dictionary terms to your custom
-				completion gateway.</Dialog.Description
+				>Extraction sends transcript text and dictionary terms to your selected
+				AI provider model.</Dialog.Description
 			>
 		</Dialog.Header>
 		<form class="space-y-4 text-sm" onsubmit={save}>
@@ -252,21 +267,23 @@
 				Terms below 0.55 are discarded. Other terms below the threshold start
 				disabled.
 			</p>
-			<label class="grid gap-1.5"
-				><span>Extractor model</span><Input
-					bind:value={draft.extractorModel}
-					placeholder="Use the active custom model"
-				/></label
-			>
-			<label class="grid gap-1.5"
-				><span>Extractor base URL</span><Input
-					type="url"
-					bind:value={draft.extractorBaseUrl}
-					placeholder="Use the custom gateway URL"
-				/></label
-			>
+			<div class="grid gap-1.5">
+				<div class="flex items-center justify-between gap-2">
+					<span>Extractor model</span>
+					<Link href="/settings/api-keys" class="text-xs">
+						Manage API &amp; Models
+					</Link>
+				</div>
+				<ProviderModelSelect
+					cards={providers.value.cards}
+					value={draftExtractorModel}
+					allowNull
+					nullLabel="Follow default polish model"
+					onchange={(ref) => (draftExtractorModel = ref)}
+				/>
+			</div>
 			<p class="text-muted-foreground">
-				The extractor uses your Custom API key. Only enter a trusted URL.
+				Uses the chosen provider card (or your global default polish model) for dictionary extraction.
 			</p>
 			<section class="space-y-2 border-t pt-4">
 				<h3 class="font-medium">Blocklist</h3>

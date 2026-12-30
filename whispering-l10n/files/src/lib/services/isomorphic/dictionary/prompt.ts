@@ -163,6 +163,9 @@ export function createHotwordSession(
 			}
 			return { systemPrompt, userPrompt };
 		},
+		getInjectedEntryIds() {
+			return [...injected];
+		},
 		async recordHotwordHits(
 			_rawInput: string,
 			finalOutput: string,

@@ -270,12 +270,21 @@ class LiveSession:
         submit_asr: Callable[[bytes, bool], Future],
         *,
         on_text: Callable[[str, int], None] = lambda _text, _pieces: None,
+        on_quiet: Callable[[str, int], None] = lambda _text, _pieces: None,
+        on_resume: Callable[[], None] = lambda: None,
         enable_hpf: bool = True,
         clear_db: float | None = None,
     ) -> None:
         self._submit = submit_asr
         self._on_text = on_text
+        self._on_quiet = on_quiet
+        self._on_resume = on_resume
         self._lock = threading.RLock()
+        # Dedicated lock serializing outbound callback dispatch (`_emit_lock` -> `_lock` order strictly).
+        # Prevents cross-thread inversion where `feed()`/`mark_tail_dirty()` emits `resume` before
+        # a concurrently finishing `_job_done()` emits `quiet`, or emits callbacks after `close()`.
+        self._emit_lock = threading.Lock()
+        self._quiet_epoch = 0
         self._pcm = bytearray()
         self._fed_samples = 0
         self._detector = PauseDetector(enable_hpf=enable_hpf, clear_db=clear_db)
@@ -287,6 +296,7 @@ class LiveSession:
         self._pause_start = 0
         self._pauses: dict[int, float] = {}
         self._in_pause = False
+        self._quiet_pause_end: int | None = None
         self._closed = False
         self._limit_exceeded = False
         self.background_ms = 0.0
@@ -306,6 +316,8 @@ class LiveSession:
         if not data:
             return True
         max_bytes = MAX_SESSION_SEC * RATE * SAMPLE_BYTES
+        should_emit_resume = False
+        pending_job: tuple[_Job, Future] | None = None
         with self._lock:
             if self._closed or self._limit_exceeded:
                 return not self._limit_exceeded
@@ -324,59 +336,98 @@ class LiveSession:
                     raw_view.release()
                 self._fed_samples = total_samples
                 for offset in range(0, samples.size, STEP):
-                    self._advance(samples[offset : offset + STEP])
-            self._start_job()
+                    if self._advance(samples[offset : offset + STEP]):
+                        should_emit_resume = True
+            pending_job = self._start_job_locked()
+        if should_emit_resume:
+            with self._emit_lock:
+                with self._lock:
+                    still_open = not self._closed
+                if still_open:
+                    self._on_resume()
+        if pending_job is not None:
+            job, future = pending_job
+            future.add_done_callback(lambda done: self._job_done(job, done))
         return True
 
     def mark_tail_dirty(self) -> None:
         """Invalidate any cached uncommitted tail when hints (vocabulary/prompt) update mid-recording."""
+        should_emit_resume = False
+        pending_job: tuple[_Job, Future] | None = None
         with self._lock:
             if self._closed:
                 return
             self._tail_dirty = True
             self._tail = None
+            if self._quiet_pause_end is not None:
+                self._quiet_pause_end = None
+                self._quiet_epoch += 1
+                should_emit_resume = True
             if self._job is not None and self._job.future.cancel():
                 self._job = None
-            self._start_job()
+            pending_job = self._start_job_locked()
+        if should_emit_resume:
+            with self._emit_lock:
+                with self._lock:
+                    still_open = not self._closed
+                if still_open:
+                    self._on_resume()
+        if pending_job is not None:
+            job, future = pending_job
+            future.add_done_callback(lambda done: self._job_done(job, done))
 
-    def _advance(self, samples: np.ndarray) -> None:
+    def _advance(self, samples: np.ndarray) -> bool:
+        """Advance pause detector by one step. Returns True if speech resumed after an emitted quiet."""
         detector = self._detector
         detector.feed(samples)
+        resumed_after_quiet = False
         if self._in_pause and self._pause_end is not None and detector.spoke_since(self._pause_end):
             self._in_pause = False
             self._pauses[self._pause_end] = (detector.last_speech_end - self._pause_start) / RATE
             self._commit()
+            if self._quiet_pause_end is not None:
+                self._quiet_pause_end = None
+                self._quiet_epoch += 1
+                resumed_after_quiet = True
         if not self._in_pause and detector.speech_started and detector.silence >= PAUSE_SEC:
             self._in_pause = True
             self._pause_start = detector.last_speech_end
             self._pause_end = detector.position
+        return resumed_after_quiet
 
-    def _start_job(self) -> None:
-        """Recognize the uncommitted tail up to the current pause (at most one live job at a time)."""
+    def _start_job_locked(self) -> tuple[_Job, Future] | None:
+        """Recognize the uncommitted tail up to the current pause (at most one live job at a time).
+
+        Caller MUST attach `future.add_done_callback(...)` AFTER releasing `self._lock` so
+        already-completed futures never fire external callbacks while holding the lock.
+        """
         if self._closed or self._job is not None or not self._in_pause or self._pause_end is None:
-            return
+            return None
         start = self._pieces[-1].end if self._pieces else 0
         end = self._pause_end
         if end <= start:
-            return
+            return None
         # Never submit a speech-less trailing slice after a committed piece (prevents LLM-ASR
         # vocabulary prompt hallucinations on room noise/breaths between commits).
         if start > 0 and not self._detector.spoke_since(start):
-            return
+            return None
         if not self._tail_dirty and self._tail is not None and self._tail.end == end:
-            return
+            return None
         job = _Job(start, end)
         self._job = job
         self._tail_dirty = False
         pcm_slice = bytes(self._pcm[start * SAMPLE_BYTES : end * SAMPLE_BYTES])
         future = self._submit(pcm_slice, False)
         job.future = future
-        future.add_done_callback(lambda done: self._job_done(job, done))
+        return job, future
 
     def _job_done(self, job: _Job, done: Future) -> None:
         preview = ""
         pieces_count = 0
         should_emit = False
+        should_emit_quiet = False
+        captured_quiet_epoch = -1
+        next_job: tuple[_Job, Future] | None = None
         with self._lock:
             if self._job is not job:
                 return
@@ -393,9 +444,35 @@ class LiveSession:
             if self._closed:
                 return
             should_emit = bool(preview)
-            self._start_job()
-        if should_emit:
-            self._on_text(preview, pieces_count)
+            if (
+                should_emit
+                and self._in_pause
+                and self._pause_end is not None
+                and not self._tail_dirty
+                and self._tail is not None
+                and self._tail.end == self._pause_end
+                and self._quiet_pause_end != self._pause_end
+            ):
+                self._quiet_pause_end = self._pause_end
+                captured_quiet_epoch = self._quiet_epoch
+                should_emit_quiet = True
+            next_job = self._start_job_locked()
+        if should_emit or should_emit_quiet:
+            with self._emit_lock:
+                with self._lock:
+                    still_open = not self._closed
+                    still_quiet = (
+                        still_open
+                        and should_emit_quiet
+                        and self._quiet_epoch == captured_quiet_epoch
+                    )
+                if still_open and should_emit:
+                    self._on_text(preview, pieces_count)
+                if still_quiet:
+                    self._on_quiet(preview, pieces_count)
+        if next_job is not None:
+            n_job, n_future = next_job
+            n_future.add_done_callback(lambda d: self._job_done(n_job, d))
 
     def _commit(self) -> None:
         tail = self._tail
@@ -415,6 +492,8 @@ class LiveSession:
         """Stop starting work and cancel any queued live job. Safe to call multiple times."""
         with self._lock:
             self._closed = True
+            self._quiet_pause_end = None
+            self._quiet_epoch += 1
             job = self._job
             self._job = None
             self._pcm.clear()
@@ -460,6 +539,8 @@ class LiveSession:
                 return None
 
             self._closed = True
+            self._quiet_pause_end = None
+            self._quiet_epoch += 1
             if force_redecode_tail:
                 self._tail_dirty = True
             total_samples = len(wav_mv) // SAMPLE_BYTES

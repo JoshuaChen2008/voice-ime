@@ -20,7 +20,7 @@ export const WindowServiceLive = {
 	quit: () => run(() => invoke<void>('app_quit')),
 	confirmQuit: () =>
 		run(() =>
-			ask('录音尚未结束。取消录音并退出 Whispering 吗？', {
+			ask('录音尚未结束。取消录音并退出 voice-ime 吗？', {
 				kind: 'warning',
 				okLabel: '取消录音并退出',
 				cancelLabel: '继续录音',

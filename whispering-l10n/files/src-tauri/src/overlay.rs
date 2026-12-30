@@ -49,7 +49,7 @@ pub fn ensure_overlay_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     }
 
     let builder = WebviewWindowBuilder::new(app, OVERLAY_LABEL, WebviewUrl::App("overlay".into()))
-        .title("Whispering Overlay")
+        .title("voice-ime Overlay")
         .inner_size(OVERLAY_WIDTH_LOGICAL, OVERLAY_HEIGHT_LOGICAL)
         .decorations(false)
         .transparent(true)

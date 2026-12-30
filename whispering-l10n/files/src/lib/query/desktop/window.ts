@@ -41,9 +41,9 @@ function showTrayHint() {
 	// Closing the window leaves the global microphone shortcuts active. Respect
 	// disabled channels and retain the notice in the shared notification history.
 	void notify.warning.execute({
-		title: 'Whispering 仍在系统托盘中运行',
+		title: 'voice-ime 仍在系统托盘中运行',
 		description:
-			'单击托盘图标可重新打开主窗口。要完全退出，请右键单击图标，选择“退出 Whispering”。',
+			'单击托盘图标可重新打开主窗口。要完全退出，请右键单击图标，选择“退出 voice-ime”。',
 		silent: true,
 	});
 	trySync({

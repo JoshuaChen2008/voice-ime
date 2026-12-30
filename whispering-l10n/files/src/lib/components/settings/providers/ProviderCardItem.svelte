@@ -1,0 +1,493 @@
+<script lang="ts">
+	import { Badge } from '@epicenter/ui/badge';
+	import { Button } from '@epicenter/ui/button';
+	import * as DropdownMenu from '@epicenter/ui/dropdown-menu';
+	import * as Popover from '@epicenter/ui/popover';
+	import { Spinner } from '@epicenter/ui/spinner';
+	import { Switch } from '@epicenter/ui/switch';
+	import { rpc } from '$lib/query';
+	import {
+		type ConnectionTestResult,
+		extractDisplayHost,
+		formatModelDisplayLabel,
+		getProviderPreset,
+		isLoopbackUrl,
+		isSameModelRef,
+		type ModelProfile,
+		type ModelRef,
+		type ProviderCard,
+		resolveEffectiveThinkingMode,
+		testProviderConnection,
+	} from '$lib/services/isomorphic/providers';
+	import CheckIcon from '@lucide/svelte/icons/check';
+	import CopyIcon from '@lucide/svelte/icons/copy';
+	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
+	import PencilIcon from '@lucide/svelte/icons/pencil';
+	import PlayIcon from '@lucide/svelte/icons/play';
+	import PlusIcon from '@lucide/svelte/icons/plus';
+	import ShieldAlertIcon from '@lucide/svelte/icons/shield-alert';
+	import TrashIcon from '@lucide/svelte/icons/trash-2';
+	import ZapIcon from '@lucide/svelte/icons/zap';
+
+	let {
+		card,
+		activePolishModel,
+		fallbackPolishModel,
+		activeExtractorModel,
+		onEdit,
+		onDuplicate,
+		onDelete,
+		onToggleEnabled,
+		onSetDefault,
+		onSetFallback,
+		onSetExtractor,
+	}: {
+		card: ProviderCard;
+		activePolishModel: ModelRef | null;
+		fallbackPolishModel: ModelRef | null;
+		activeExtractorModel: ModelRef | null;
+		onEdit: (card: ProviderCard, initialFocus?: 'general' | 'models') => void;
+		onDuplicate: (card: ProviderCard) => void;
+		onDelete: (card: ProviderCard) => void;
+		onToggleEnabled: (card: ProviderCard, enabled: boolean) => void;
+		onSetDefault: (ref: ModelRef) => void;
+		onSetFallback: (ref: ModelRef) => void;
+		onSetExtractor: (ref: ModelRef) => void;
+	} = $props();
+
+	let testingCard = $state(false);
+	let cardTestState = $state<{
+		updatedAt: string;
+		result: ConnectionTestResult;
+	} | null>(null);
+	let testingModelId = $state<string | null>(null);
+	let modelTestStates = $state<
+		Record<string, { updatedAt: string; result: ConnectionTestResult }>
+	>({});
+	let openModelPopover = $state<string | null>(null);
+
+	const cardTestResult = $derived(
+		cardTestState?.updatedAt === card.updatedAt ? cardTestState.result : null,
+	);
+
+	const preset = $derived(getProviderPreset(card.presetId));
+	const monogram = $derived.by(() => {
+		if (preset?.monogram) return preset.monogram;
+		const clean = card.name.replace(/[^A-Za-z0-9\u4e00-\u9fa5]/g, '');
+		return (clean.slice(0, 2) || 'AI').toUpperCase();
+	});
+
+	const protocolLabel = $derived(
+		card.protocol === 'anthropic'
+			? 'Anthropic'
+			: card.protocol === 'google-gemini'
+				? 'Gemini'
+				: 'OpenAI',
+	);
+
+	const displayHost = $derived(extractDisplayHost(card.baseUrl));
+	const isKeyOptional = $derived(
+		Boolean(preset?.apiKeyOptional) || isLoopbackUrl(card.baseUrl),
+	);
+	const needsApiKey = $derived(!card.apiKey.trim() && !isKeyOptional);
+
+	async function runCardTest() {
+		if (testingCard) return;
+		testingCard = true;
+		cardTestState = null;
+		const testedVersion = card.updatedAt;
+		try {
+			const res = await testProviderConnection(card);
+			cardTestState = { updatedAt: testedVersion, result: res };
+		} finally {
+			testingCard = false;
+		}
+	}
+
+	async function runModelTest(modelId: string) {
+		if (testingModelId) return;
+		testingModelId = modelId;
+		const testedVersion = card.updatedAt;
+		try {
+			const res = await testProviderConnection(card, modelId);
+			modelTestStates = {
+				...modelTestStates,
+				[modelId]: { updatedAt: testedVersion, result: res },
+			};
+		} finally {
+			testingModelId = null;
+		}
+	}
+
+	async function copyText(text: string) {
+		await rpc.text.copyToClipboard.execute({ text });
+	}
+</script>
+
+<div
+	class={card.enabled
+		? 'rounded-xl border border-border bg-card p-4 transition-colors'
+		: 'rounded-xl border border-border/70 bg-card/60 p-4 opacity-70 transition-colors'}
+>
+	<!-- Row 1: Identity, endpoint summary, and direct controls -->
+	<div class="flex flex-wrap items-start justify-between gap-3">
+		<div class="flex min-w-0 flex-1 items-start gap-3">
+			<div
+				data-no-translate
+				class={card.enabled
+					? 'flex size-9 shrink-0 items-center justify-center rounded-lg bg-[var(--voice-accent-soft)] font-mono text-xs font-semibold text-[var(--voice-accent-ink)]'
+					: 'flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-muted font-mono text-xs font-semibold text-muted-foreground'}
+			>
+				{monogram}
+			</div>
+
+			<div class="min-w-0 flex-1 space-y-1">
+				<div class="flex flex-wrap items-center gap-2">
+					<h3
+						data-no-translate
+						class="truncate text-sm font-semibold text-foreground"
+					>
+						{card.name}
+					</h3>
+					<Badge variant="outline" class="h-5 px-1.5 text-[11px] font-normal">
+						<span data-no-translate>{protocolLabel}</span>
+					</Badge>
+					{#if card.protocol !== 'anthropic' && card.thinkingMode === 'off'}
+						<Badge
+							variant="secondary"
+							class="h-5 px-1.5 text-[11px] font-normal text-muted-foreground"
+						>
+							Thinking off
+						</Badge>
+					{/if}
+				</div>
+
+				<div class="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-muted-foreground">
+					{#if card.note}
+						<span data-no-translate class="max-w-[220px] truncate text-foreground/80">
+							{card.note}
+						</span>
+					{/if}
+					{#if displayHost}
+						<span data-no-translate class="truncate font-mono">
+							{displayHost}
+						</span>
+					{:else}
+						<span class="text-warning">Base URL not set</span>
+					{/if}
+
+					{#if needsApiKey}
+						<span class="inline-flex items-center gap-1 text-warning">
+							<ShieldAlertIcon class="size-3.5" />
+							API key required
+						</span>
+					{/if}
+
+					{#if cardTestResult}
+						{#if cardTestResult.ok}
+							<span
+								data-no-translate
+								class="inline-flex items-center gap-1 font-mono text-success"
+							>
+								<CheckIcon class="size-3" />
+								{cardTestResult.latencyMs}ms
+							</span>
+						{:else}
+							{@const failedResult = cardTestResult}
+							<button
+								type="button"
+								title={failedResult.error}
+								onclick={() => copyText(failedResult.rawError)}
+								class="inline-flex max-w-[240px] items-center gap-1 truncate text-destructive hover:underline"
+							>
+								<span data-no-translate class="truncate">
+									{failedResult.rawError}
+								</span>
+							</button>
+						{/if}
+					{/if}
+				</div>
+			</div>
+		</div>
+
+		<div class="flex shrink-0 items-center gap-1.5">
+			<Button
+				type="button"
+				size="sm"
+				variant="outline"
+				class="h-8 px-2.5 text-xs"
+				disabled={testingCard || !card.baseUrl.trim()}
+				onclick={runCardTest}
+			>
+				{#if testingCard}
+					<Spinner class="size-3.5" />
+				{:else}
+					<ZapIcon class="size-3.5" />
+				{/if}
+				Test
+			</Button>
+
+			<Button
+				type="button"
+				size="sm"
+				variant="outline"
+				class="h-8 px-2.5 text-xs"
+				onclick={() => onEdit(card, 'general')}
+			>
+				<PencilIcon class="size-3.5" />
+				Edit
+			</Button>
+
+			<DropdownMenu.Root>
+				<DropdownMenu.Trigger>
+					{#snippet child({ props })}
+						<Button
+							{...props}
+							type="button"
+							size="icon"
+							variant="ghost"
+							class="size-8"
+							aria-label="More provider actions"
+						>
+							<EllipsisIcon class="size-4" />
+						</Button>
+					{/snippet}
+				</DropdownMenu.Trigger>
+				<DropdownMenu.Content align="end">
+					<DropdownMenu.Item onclick={() => onEdit(card, 'models')}>
+						<PlusIcon class="size-4" />
+						Manage models
+					</DropdownMenu.Item>
+					<DropdownMenu.Item onclick={() => onDuplicate(card)}>
+						<CopyIcon class="size-4" />
+						Duplicate card
+					</DropdownMenu.Item>
+					<DropdownMenu.Separator />
+					<DropdownMenu.Item
+						class="text-destructive focus:text-destructive"
+						onclick={() => onDelete(card)}
+					>
+						<TrashIcon class="size-4" />
+						Delete card
+					</DropdownMenu.Item>
+				</DropdownMenu.Content>
+			</DropdownMenu.Root>
+
+			<div class="pl-1">
+				<Switch
+					checked={card.enabled}
+					onCheckedChange={(checked) => onToggleEnabled(card, checked)}
+					aria-label={`Toggle ${card.name}`}
+				/>
+			</div>
+		</div>
+	</div>
+
+	<!-- Row 2: Saved models strip with Popover action menus (zero accidental global switch) -->
+	<div class="mt-3 flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-3">
+		{#each card.models as model (model.id)}
+			{@const ref = { providerId: card.id, modelId: model.id }}
+			{@const isDefault = isSameModelRef(activePolishModel, ref)}
+			{@const isFallback = isSameModelRef(fallbackPolishModel, ref)}
+			{@const isExtractor = isSameModelRef(activeExtractorModel, ref)}
+			{@const modelThinkingOff =
+				card.protocol !== 'anthropic' &&
+				resolveEffectiveThinkingMode(card, model) === 'off'}
+			{@const rawModelTest = modelTestStates[model.id]}
+			{@const testRes =
+				rawModelTest?.updatedAt === card.updatedAt ? rawModelTest.result : null}
+			{@const display = formatModelDisplayLabel(model)}
+
+			<Popover.Root
+				open={openModelPopover === model.id}
+				onOpenChange={(open) => {
+					openModelPopover = open ? model.id : null;
+				}}
+			>
+				<Popover.Trigger>
+					{#snippet child({ props })}
+						<button
+							{...props}
+							type="button"
+							title={model.id}
+							class={isDefault
+								? 'inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg border border-[var(--voice-accent)]/40 bg-[var(--voice-accent-soft)] px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-[var(--voice-accent-soft)]/80'
+								: 'inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs text-foreground/90 transition-colors hover:bg-accent/60'}
+						>
+							<span data-no-translate class="max-w-[220px] truncate font-mono text-[11px]">
+								{display}
+							</span>
+							{#if isDefault}
+								<span class="rounded bg-[var(--voice-accent)]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--voice-accent-ink)]">
+									Default
+								</span>
+							{:else if isFallback}
+								<span class="rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">
+									Fallback
+								</span>
+							{/if}
+							{#if isExtractor}
+								<span class="rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">
+									Extractor
+								</span>
+							{/if}
+							{#if modelThinkingOff && card.thinkingMode !== 'off'}
+								<span class="text-[10px] text-muted-foreground">No-think</span>
+							{/if}
+							{#if testRes?.ok}
+								<span
+									data-no-translate
+									class="font-mono text-[10px] text-success"
+								>
+									{testRes.latencyMs}ms
+								</span>
+							{:else if testRes && !testRes.ok}
+								<span class="text-[10px] text-destructive">Failed</span>
+							{/if}
+						</button>
+					{/snippet}
+				</Popover.Trigger>
+
+				<Popover.Content align="start" class="w-60 p-1.5">
+					<div class="border-b border-border/60 px-2 py-1.5">
+						<div data-no-translate class="truncate font-mono text-xs font-medium">
+							{model.id}
+						</div>
+						{#if model.label && model.label !== model.id}
+							<div data-no-translate class="truncate text-[11px] text-muted-foreground">
+								{model.label}
+							</div>
+						{/if}
+					</div>
+
+					<div class="mt-1 flex flex-col gap-0.5">
+						<Button
+							type="button"
+							variant="ghost"
+							size="sm"
+							class="h-8 justify-start px-2 text-xs font-normal"
+							disabled={!card.enabled || isDefault}
+							onclick={() => {
+								onSetDefault(ref);
+								openModelPopover = null;
+							}}
+						>
+							<CheckIcon class="size-3.5" />
+							{isDefault ? 'Current default model' : 'Set as default polish model'}
+						</Button>
+
+						<Button
+							type="button"
+							variant="ghost"
+							size="sm"
+							class="h-8 justify-start px-2 text-xs font-normal"
+							disabled={!card.enabled || isDefault || isFallback}
+							onclick={() => {
+								onSetFallback(ref);
+								openModelPopover = null;
+							}}
+						>
+							<ZapIcon class="size-3.5" />
+							{isFallback ? 'Current fallback model' : 'Set as fallback model'}
+						</Button>
+
+						<Button
+							type="button"
+							variant="ghost"
+							size="sm"
+							class="h-8 justify-start px-2 text-xs font-normal"
+							disabled={!card.enabled || isExtractor}
+							onclick={() => {
+								onSetExtractor(ref);
+								openModelPopover = null;
+							}}
+						>
+							<CheckIcon class="size-3.5 opacity-60" />
+							{isExtractor ? 'Current extractor model' : 'Set as dictionary extractor'}
+						</Button>
+
+						<Button
+							type="button"
+							variant="ghost"
+							size="sm"
+							class="h-8 justify-start px-2 text-xs font-normal"
+							disabled={testingModelId === model.id || !card.baseUrl.trim()}
+							onclick={() => runModelTest(model.id)}
+						>
+							{#if testingModelId === model.id}
+								<Spinner class="size-3.5" />
+							{:else}
+								<PlayIcon class="size-3.5" />
+							{/if}
+							Test this model
+						</Button>
+
+						<Button
+							type="button"
+							variant="ghost"
+							size="sm"
+							class="h-8 justify-start px-2 text-xs font-normal"
+							onclick={() => {
+								void copyText(model.id);
+								openModelPopover = null;
+							}}
+						>
+							<CopyIcon class="size-3.5" />
+							Copy model ID
+						</Button>
+
+						<Button
+							type="button"
+							variant="ghost"
+							size="sm"
+							class="h-8 justify-start px-2 text-xs font-normal"
+							onclick={() => {
+								openModelPopover = null;
+								onEdit(card, 'models');
+							}}
+						>
+							<PencilIcon class="size-3.5" />
+							Edit model settings
+						</Button>
+					</div>
+
+					{#if testRes}
+						<div class="mt-1.5 border-t border-border/60 px-2 pt-1.5 text-[11px]">
+							{#if testRes.ok}
+								<span data-no-translate class="font-mono text-success">
+									OK · {testRes.latencyMs}ms
+								</span>
+							{:else}
+								<div class="space-y-1">
+									<p data-no-translate class="break-words text-destructive">
+										{testRes.error}
+									</p>
+									<button
+										type="button"
+										class="text-[11px] text-muted-foreground underline hover:text-foreground"
+										onclick={() => copyText(testRes.rawError)}
+									>
+										Copy error
+									</button>
+								</div>
+							{/if}
+						</div>
+					{/if}
+				</Popover.Content>
+			</Popover.Root>
+		{:else}
+			<span class="text-xs text-muted-foreground">No models saved yet.</span>
+		{/each}
+
+		<Button
+			type="button"
+			variant="ghost"
+			size="sm"
+			class="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+			onclick={() => onEdit(card, 'models')}
+		>
+			<PlusIcon class="size-3.5" />
+			Add model
+		</Button>
+	</div>
+</div>

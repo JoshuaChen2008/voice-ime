@@ -49,8 +49,26 @@ pub enum LiveCmd {
     Cancel,
 }
 
-/// Callback invoked whenever the local ASR server emits updated pause-based live text.
-pub type LiveTextCallback = Arc<dyn Fn(String, String) + Send + Sync>;
+/// Server-pushed events over `/v1/live` WebSocket.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LiveServerEvent {
+    Text {
+        session_id: String,
+        text: String,
+        pieces: u32,
+    },
+    Quiet {
+        session_id: String,
+        text: String,
+        pieces: u32,
+    },
+    Resume {
+        session_id: String,
+    },
+}
+
+/// Callback invoked whenever the local ASR server emits pause-based live events.
+pub type LiveEventCallback = Arc<dyn Fn(LiveServerEvent) + Send + Sync>;
 
 /// Parse a local Speaches HTTP URL into direct loopback socket addresses + `ws://.../v1/live` URI.
 /// Returns `None` for any non-loopback, HTTPS, credentialed, or invalid URL.
@@ -178,7 +196,7 @@ impl Drop for LiveAudioTap {
 /// Returns `None` if `config` is not a valid local loopback URL or has an empty session ID.
 pub fn start_live_stream(
     config: LiveStreamConfig,
-    on_text: LiveTextCallback,
+    on_event: LiveEventCallback,
 ) -> Option<(LiveAudioTap, tokio_mpsc::Sender<LiveCmd>)> {
     if config.session_id.trim().is_empty() {
         return None;
@@ -186,7 +204,7 @@ pub fn start_live_stream(
     let (addrs, ws_uri) = parse_loopback_ws_target(&config.base_url)?;
     let (cmd_tx, cmd_rx) = tokio_mpsc::channel::<LiveCmd>(LIVE_CHANNEL_CAPACITY);
     let hints_tx = cmd_tx.clone();
-    tokio::spawn(run_live_ws_task(addrs, ws_uri, config, cmd_rx, on_text));
+    tokio::spawn(run_live_ws_task(addrs, ws_uri, config, cmd_rx, on_event));
     Some((LiveAudioTap::new(cmd_tx), hints_tx))
 }
 
@@ -220,6 +238,7 @@ struct ServerReply {
     #[serde(rename = "type")]
     kind: Option<String>,
     text: Option<String>,
+    pieces: Option<u32>,
     code: Option<String>,
     message: Option<String>,
 }
@@ -242,7 +261,7 @@ async fn run_live_ws_task(
     ws_uri: String,
     config: LiveStreamConfig,
     mut cmd_rx: tokio_mpsc::Receiver<LiveCmd>,
-    on_text: LiveTextCallback,
+    on_event: LiveEventCallback,
 ) {
     let tcp = match tokio::time::timeout(CONNECT_TIMEOUT, connect_loopback(&addrs)).await {
         Ok(Ok(stream)) => stream,
@@ -364,8 +383,32 @@ async fn run_live_ws_task(
                                 Some("text") => {
                                     if let Some(text) = reply.text {
                                         if !text.trim().is_empty() {
-                                            on_text(config.session_id.clone(), text);
+                                            on_event(LiveServerEvent::Text {
+                                                session_id: config.session_id.clone(),
+                                                text,
+                                                pieces: reply.pieces.unwrap_or(0),
+                                            });
                                         }
+                                    }
+                                }
+                                Some("quiet") => {
+                                    if stop_reply.is_none() {
+                                        if let Some(text) = reply.text {
+                                            if !text.trim().is_empty() {
+                                                on_event(LiveServerEvent::Quiet {
+                                                    session_id: config.session_id.clone(),
+                                                    text,
+                                                    pieces: reply.pieces.unwrap_or(0),
+                                                });
+                                            }
+                                        }
+                                    }
+                                }
+                                Some("resume") => {
+                                    if stop_reply.is_none() {
+                                        on_event(LiveServerEvent::Resume {
+                                            session_id: config.session_id.clone(),
+                                        });
                                     }
                                 }
                                 Some("stopped") => {
@@ -494,6 +537,14 @@ mod tests {
                                     r#"{"type":"text","text":"实时预览文本","pieces":1}"#.into(),
                                 ))
                                 .await;
+                            let _ = sink
+                                .send(Message::Text(
+                                    r#"{"type":"quiet","text":"实时预览文本","pieces":1}"#.into(),
+                                ))
+                                .await;
+                            let _ = sink
+                                .send(Message::Text(r#"{"type":"resume"}"#.into()))
+                                .await;
                         }
                     }
                     Message::Text(t) => {
@@ -522,8 +573,10 @@ mod tests {
             }
         });
 
-        let previews = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
-        let previews_cb = previews.clone();
+        let events = Arc::new(Mutex::new(Vec::<LiveServerEvent>::new()));
+        let events_cb = events.clone();
+        let saw_resume = Arc::new(tokio::sync::Notify::new());
+        let saw_resume_cb = saw_resume.clone();
         let cfg = LiveStreamConfig {
             session_id: "sess-rust-1".to_string(),
             base_url: format!("http://127.0.0.1:{port}"),
@@ -535,8 +588,12 @@ mod tests {
 
         let (mut tap, hints_tx) = start_live_stream(
             cfg,
-            Arc::new(move |sid, txt| {
-                previews_cb.lock().unwrap().push((sid, txt));
+            Arc::new(move |ev| {
+                let is_resume = matches!(ev, LiveServerEvent::Resume { .. });
+                events_cb.lock().unwrap().push(ev);
+                if is_resume {
+                    saw_resume_cb.notify_one();
+                }
             }),
         )
         .unwrap();
@@ -552,6 +609,10 @@ mod tests {
             Some(vec!["Whispering".to_string(), "DeepSeek".to_string()]),
             None,
         );
+        // Wait for live text + quiet + resume events while still streaming before stop
+        tokio::time::timeout(Duration::from_secs(2), saw_resume.notified())
+            .await
+            .expect("expected live text/quiet/resume events before stop");
         tap.push_bytes(&payload[7000..]);
 
         // Run blocking finish_stop on a blocking thread (as audio worker does in production)
@@ -567,11 +628,21 @@ mod tests {
             *received_hints.lock().unwrap(),
             vec!["Whispering".to_string(), "DeepSeek".to_string()]
         );
-        assert!(previews
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(s, t)| s == "sess-rust-1" && t == "实时预览文本"));
+        let recorded_events = events.lock().unwrap();
+        assert!(recorded_events.iter().any(|ev| matches!(
+            ev,
+            LiveServerEvent::Text { session_id, text, pieces }
+                if session_id == "sess-rust-1" && text == "实时预览文本" && *pieces == 1
+        )));
+        assert!(recorded_events.iter().any(|ev| matches!(
+            ev,
+            LiveServerEvent::Quiet { session_id, text, pieces }
+                if session_id == "sess-rust-1" && text == "实时预览文本" && *pieces == 1
+        )));
+        assert!(recorded_events.iter().any(|ev| matches!(
+            ev,
+            LiveServerEvent::Resume { session_id } if session_id == "sess-rust-1"
+        )));
     }
 
     #[tokio::test]
@@ -588,7 +659,7 @@ mod tests {
             prompt: None,
             vocabulary: None,
         };
-        let (mut tap, _hints_tx) = start_live_stream(cfg, Arc::new(|_, _| {})).unwrap();
+        let (mut tap, _hints_tx) = start_live_stream(cfg, Arc::new(|_| {})).unwrap();
         tap.push_bytes(&vec![0u8; LIVE_CHUNK_BYTES]);
         let res = tokio::task::spawn_blocking(move || tap.finish_stop())
             .await
@@ -621,7 +692,7 @@ mod tests {
             prompt: None,
             vocabulary: None,
         };
-        let (mut tap2, _h2) = start_live_stream(cfg2, Arc::new(|_, _| {})).unwrap();
+        let (mut tap2, _h2) = start_live_stream(cfg2, Arc::new(|_| {})).unwrap();
         tokio::time::sleep(Duration::from_millis(30)).await;
         tap2.cancel();
         let _ = tokio::time::timeout(Duration::from_secs(2), srv).await;

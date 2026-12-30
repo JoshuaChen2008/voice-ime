@@ -168,6 +168,31 @@ export function createContextService() {
 			}
 		},
 
+		async peekCapture(
+			captureId: string,
+			options: { blocklist?: readonly string[] } = {},
+		): Promise<RecordingContextSnapshot | null> {
+			if (!isDesktop()) return null;
+			try {
+				const raw = await invoke<RawFinishCaptureResult | null>(
+					'context_peek_capture',
+					{ captureId },
+				);
+				if (!raw) return null;
+				return buildSnapshot({
+					captureId: raw.captureId,
+					capturedAtMs: raw.capturedAtMs,
+					foreground: raw.foreground,
+					inlineEditContext: raw.inlineEditContext,
+					screenText: raw.screenText,
+					diagnostics: raw.diagnostics,
+					blocklist: options.blocklist,
+				});
+			} catch {
+				return null;
+			}
+		},
+
 		async finishCapture(
 			captureId: string,
 			options: { graceMs: number; blocklist?: readonly string[] },

@@ -762,6 +762,47 @@ class ModelManagerConcurrencyTests(unittest.TestCase):
             self.assertEqual(calls, 2)
             mgr.stop()
 
+    def test_warmup_aba_switch_cancels_superseded_pending_model(self) -> None:
+        load_started = threading.Event()
+        release_load = threading.Event()
+        loaded_names: list[str] = []
+
+        def fake_ctor(path: str, backend: str = "auto") -> FakeModel:
+            del backend
+            name = Path(path).name
+            loaded_names.append(name)
+            if name == self.model_a.name:
+                load_started.set()
+                self.assertTrue(release_load.wait(timeout=5.0))
+            return FakeModel(path)
+
+        mgr = server.ModelManager(idle_unload_seconds=3600)
+        with (
+            mock.patch.object(server, "MODEL_DIR", self.model_dir),
+            mock.patch.object(server.transcribe_cpp, "Model", side_effect=fake_ctor),
+            mock.patch.object(server.transcribe_cpp, "backends", return_value=["FakeCUDA"]),
+        ):
+            try:
+                self.assertEqual(mgr.warmup(self.model_a)["status"], "loading")
+                self.assertTrue(load_started.wait(timeout=2.0))
+                # Queue switch to B while A is still loading, then switch back to A before A finishes
+                self.assertEqual(mgr.warmup(self.model_b)["status"], "loading")
+                self.assertEqual(mgr.warmup(self.model_a)["status"], "loading")
+                release_load.set()
+                deadline = time.monotonic() + 3.0
+                while time.monotonic() < deadline:
+                    st = mgr.status()
+                    if st["loaded_model"] == self.model_a.name and not st["loading"]:
+                        break
+                    time.sleep(0.01)
+                time.sleep(0.05)
+                st = mgr.status()
+                self.assertEqual(st["loaded_model"], self.model_a.name)
+                self.assertFalse(st["loading"])
+                self.assertEqual(loaded_names, [self.model_a.name])
+            finally:
+                mgr.stop()
+
 
 class HttpApiIntegrationTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -818,9 +859,11 @@ class HttpApiIntegrationTests(unittest.TestCase):
         uvi.install_signal_handlers = lambda: None  # type: ignore[method-assign]
 
         self.assertEqual(server.DEFAULT_MODEL, "Qwen3-ASR-1.7B-Q8_0.gguf")
+        self.assertEqual(server.IDLE_UNLOAD_SECONDS, 3600)
         with (
             mock.patch.object(server, "MODEL_DIR", self.model_dir),
             mock.patch.object(server, "DEFAULT_MODEL", self.model_a.name),
+            mock.patch.object(server, "PRELOAD_ON_STARTUP", False),
             mock.patch.object(server, "manager", test_mgr),
             mock.patch.object(server.transcribe_cpp, "Model", side_effect=fake_model_ctor),
             mock.patch.object(server.transcribe_cpp, "backends", return_value=["FakeCUDA"]),
@@ -971,9 +1014,11 @@ class HttpApiIntegrationTests(unittest.TestCase):
         uvi.install_signal_handlers = lambda: None  # type: ignore[method-assign]
 
         self.assertEqual(server.DEFAULT_MODEL, "Qwen3-ASR-1.7B-Q8_0.gguf")
+        self.assertEqual(server.IDLE_UNLOAD_SECONDS, 3600)
         with (
             mock.patch.object(server, "MODEL_DIR", self.model_dir),
             mock.patch.object(server, "DEFAULT_MODEL", self.model_a.name),
+            mock.patch.object(server, "PRELOAD_ON_STARTUP", False),
             mock.patch.object(server, "manager", test_mgr),
             mock.patch.object(server.transcribe_cpp, "Model", side_effect=fake_model_ctor),
             mock.patch.object(server.transcribe_cpp, "backends", return_value=["FakeCUDA"]),
@@ -1108,6 +1153,90 @@ class HttpApiIntegrationTests(unittest.TestCase):
                 self.assertEqual(c, 200)
                 self.assertEqual(d, {"text": ""})
                 self.assertEqual(len(created_models[qwen_q8.name].run_calls), prev_calls)
+            finally:
+                uvi.should_exit = True
+                srv_thread.join(timeout=5.0)
+
+    def test_startup_preload_nonblocking_dummy_inference_alias_alignment_and_1h_keepalive(self) -> None:
+        qwen_q8 = self.model_dir / "Qwen3-ASR-1.7B-Q8_0.gguf"
+        qwen_q8.write_bytes(b"fake-qwen-q8")
+
+        load_started = threading.Event()
+        release_load = threading.Event()
+        created: list[FakeModel] = []
+
+        def slow_ctor(path: str, backend: str = "auto") -> FakeModel:
+            del backend
+            load_started.set()
+            self.assertTrue(release_load.wait(timeout=5.0), "preload release gate timed out")
+            m = FakeModel(path, transcript="", arch="qwen3_asr", languages=("zh", "en"))
+            created.append(m)
+            return m
+
+        # Verify default 3600s keepalive when idle_unload_seconds is not overridden
+        test_mgr = server.ModelManager()
+        port = self._free_port()
+        config = uvicorn.Config(server.app, host="127.0.0.1", port=port, log_level="warning")
+        uvi = uvicorn.Server(config)
+        uvi.install_signal_handlers = lambda: None  # type: ignore[method-assign]
+
+        # Pass an ALIAS ("qwen3-asr-1.7b", not filename) as DEFAULT_MODEL while cohere-transcribe-2.0
+        # sorts alphabetically earlier -> must still resolve and preload Qwen3-ASR!
+        with (
+            mock.patch.object(server, "MODEL_DIR", self.model_dir),
+            mock.patch.object(server, "DEFAULT_MODEL", "qwen3-asr-1.7b"),
+            mock.patch.object(server, "PRELOAD_ON_STARTUP", True),
+            mock.patch.object(server, "manager", test_mgr),
+            mock.patch.object(server.transcribe_cpp, "Model", side_effect=slow_ctor),
+            mock.patch.object(server.transcribe_cpp, "backends", return_value=["FakeCUDA"]),
+        ):
+            self.assertEqual(server.resolve_model_path(None).name, qwen_q8.name)
+            srv_thread = threading.Thread(target=uvi.run, daemon=True)
+            srv_thread.start()
+            try:
+                # Server lifespan MUST yield immediately and answer /health in O(1) while model loads!
+                deadline = time.monotonic() + 5.0
+                health: dict[str, object] = {}
+                health_ms = 9999.0
+                while time.monotonic() < deadline:
+                    try:
+                        code, health, health_ms = self._http_request(port, "GET", "/health")
+                        if code == 200:
+                            break
+                    except OSError:
+                        time.sleep(0.02)
+
+                self.assertTrue(load_started.wait(timeout=2.0), "startup preload never started")
+                code, health, health_ms = self._http_request(port, "GET", "/health")
+                self.assertEqual(code, 200)
+                self.assertLess(health_ms, 100.0, f"/health blocked during startup preload ({health_ms:.1f}ms)")
+                self.assertTrue(health["loading"])
+                self.assertEqual(health["loading_model"], qwen_q8.name)
+                self.assertIsNone(health["loaded_model"])
+                self.assertEqual(health["idle_unload_seconds"], 3600)
+
+                release_load.set()
+                deadline = time.monotonic() + 3.0
+                while time.monotonic() < deadline:
+                    _, health, _ = self._http_request(port, "GET", "/health")
+                    if health["loaded_model"] == qwen_q8.name and not health["loading"]:
+                        break
+                    time.sleep(0.02)
+
+                self.assertEqual(health["loaded_model"], qwen_q8.name)
+                self.assertFalse(health["loading"])
+                self.assertEqual(len(created), 1)
+                # Verify dummy warmup inference executed once to warm CUDA kernels
+                self.assertEqual(len(created[0].run_calls), 1)
+                self.assertEqual(created[0].run_calls[0].get("language"), "zh")
+
+                # Manual /v1/unload still frees VRAM immediately despite 3600s keepalive
+                u_code, u_data, _ = self._http_request(port, "POST", "/v1/unload")
+                self.assertEqual(u_code, 200)
+                self.assertEqual(u_data, {"unloaded": True})
+                self.assertTrue(created[0].closed)
+                _, health_after, _ = self._http_request(port, "GET", "/health")
+                self.assertIsNone(health_after["loaded_model"])
             finally:
                 uvi.should_exit = True
                 srv_thread.join(timeout=5.0)

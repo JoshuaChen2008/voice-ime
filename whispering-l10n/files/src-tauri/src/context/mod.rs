@@ -343,6 +343,57 @@ async fn await_watch_with_deadline<T: Clone>(
 }
 
 #[tauri::command]
+pub fn context_peek_capture(capture_id: String) -> Result<Option<FinishCaptureResult>, String> {
+    let snapshot = {
+        let map = registry().lock().map_err(|e| e.to_string())?;
+        let Some(entry) = map.get(&capture_id) else {
+            return Ok(None);
+        };
+        let captured_at_ms = entry.captured_at_ms;
+        let foreground = entry.foreground.clone();
+        let uia_state = entry.uia_rx.borrow().clone();
+        let ocr_state = entry.ocr_rx.borrow().clone();
+        (captured_at_ms, foreground, uia_state, ocr_state)
+    };
+    let (captured_at_ms, foreground, uia_state, ocr_state) = snapshot;
+
+    // Non-destructive peek maps still-in-flight `None` channels to `"timeout"` to stay within
+    // the frozen frontend `ContextDiagnostics` union without blocking the recording thread.
+    let (inline_edit_context, uia_status, uia_ms) = match uia_state {
+        Some(s) => (s.context, s.status, s.elapsed_ms),
+        None => (None, "timeout", None),
+    };
+
+    let (screen_text, ocr_status, ocr_ms, ocr_language) = match ocr_state {
+        Some(o) => {
+            let ms = if o.status == "disabled" || o.status == "self" || o.status == "sensitive" {
+                None
+            } else {
+                Some(o.elapsed_ms)
+            };
+            (o.text, o.status, ms, o.language)
+        }
+        None => (None, "timeout", None, None),
+    };
+
+    Ok(Some(FinishCaptureResult {
+        capture_id,
+        captured_at_ms,
+        diagnostics: ContextDiagnostics {
+            tier1_ms: foreground.tier1_ms,
+            uia_ms,
+            uia_status,
+            ocr_ms,
+            ocr_status,
+            ocr_language,
+        },
+        foreground,
+        inline_edit_context,
+        screen_text,
+    }))
+}
+
+#[tauri::command]
 pub async fn context_finish_capture(
     capture_id: String,
     grace_ms: u64,

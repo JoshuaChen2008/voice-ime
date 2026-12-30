@@ -40,7 +40,7 @@
 
 ### 1. 安装客户端
 
-前往 [**GitHub Releases**](https://github.com/JoshuaChen2008/voice-ime/releases/latest) 下载并运行最新版本的 `Whispering_*_x64-setup.exe`（NSIS 用户级安装，无需管理员权限）。
+前往 [**GitHub Releases**](https://github.com/JoshuaChen2008/voice-ime/releases/latest) 下载并运行最新版本的 `voice-ime_*_x64-setup.exe`（NSIS 用户级安装，无需管理员权限）。
 
 - 默认支持任意云端转写接口；如需**本地 GPU 免费高精度识别**，请继续完成第 2 步。
 - 便携路径自动发现：若本机存在 `D:\Whispering` 目录则沿用 `D:\Whispering\{data,Model,asr-venv}`；否则自动使用 `%LOCALAPPDATA%\com.bradenwong.whispering\{data,Model,asr-venv}`（亦支持在客户端安装目录下放置 `Model/` 与 `asr-venv/`）。

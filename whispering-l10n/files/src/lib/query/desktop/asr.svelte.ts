@@ -17,6 +17,11 @@ function localBaseUrl() {
 	return isLocalSpeachesUrl(url) ? url : undefined;
 }
 
+function selectedLocalModelId() {
+	const model = settings.value['transcription.speaches.modelId'].trim();
+	return model || undefined;
+}
+
 let status = $state.raw<AsrStatus>();
 let pending = $state<'start' | 'restart' | 'stop' | 'unload' | null>(null);
 let revision = 0;
@@ -37,7 +42,13 @@ async function run(action: NonNullable<typeof pending>) {
 	pending = action;
 	++revision;
 	const url = localBaseUrl();
-	const { error } = await desktopServices.asr[action](url);
+	const modelId = selectedLocalModelId();
+	const { error } =
+		action === 'start' || action === 'restart'
+			? await desktopServices.asr[action](url, modelId)
+			: action === 'unload'
+				? await desktopServices.asr.unload(url)
+				: await desktopServices.asr.stop();
 	if (error) {
 		void notify.error.execute({
 			title: '本地 ASR 操作失败',

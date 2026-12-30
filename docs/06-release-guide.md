@@ -101,8 +101,8 @@ gh run list --repo JoshuaChen2008/voice-ime --workflow release-windows.yml --lim
 
 完成后进入 GitHub **Releases** 检查生成的草稿 `voice-ime v7.12.0`：
 1. 资产齐备：
-   - `Whispering_7.12.0_x64-setup.exe`
-   - `Whispering_7.12.0_x64-setup.exe.sig`
+   - `voice-ime_7.12.0_x64-setup.exe`
+   - `voice-ime_7.12.0_x64-setup.exe.sig`
    - `latest.json`
    - `voice-ime-v7.12.0-source.tar.gz`（AGPLv3 对应源码归档）
 2. 下载查看草稿里的 `latest.json`，核对 `"version": "7.12.0"`、`"platforms"."windows-x86_64"."url"` 指向 `JoshuaChen2008/voice-ime` 且 `"signature"` 非空。
@@ -154,7 +154,7 @@ git -C D:\A1\voice-ime push origin v7.12.0
 4. 使用与上游对齐的 Bun 版本（`bun-version-file: _epicenter/package.json`）安装依赖，并将 `@tauri-apps/cli` 升级至 `>= 2.10.1` 并验证版本。
 5. 将版本号写入 `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`，并执行严格护栏校验（版本号、合法 Minisign 公钥且绝非上游 `50C15F12E8D7840A` 或损坏 `434EEC8A9F132918`、端点指向 `JoshuaChen2008/voice-ime`、`publisher`/`homepage` 归属正确、`createUpdaterArtifacts` 为 `true` 且打包资源存在）。
 6. 执行完整测试与静态检查：`bun run check`、`bun test`、`cargo test`、`models.json` 深度校验、`py_compile asr_server/{server,live_asr}.py`、全部 `.ps1` AST 检查，以及 `LICENSE` / `THIRD_PARTY_NOTICES.md` / `asr_server/requirements.txt` 检查。
-7. 使用 `tauri-apps/tauri-action@v0` 构建并签名 NSIS 安装包，发布 `Whispering_<version>_x64-setup.exe`、`.sig` 与 `latest.json`。
+7. 使用 `tauri-apps/tauri-action@v0` 构建并签名 NSIS 安装包，发布 `voice-ime_<version>_x64-setup.exe`、`.sig` 与 `latest.json`。
 8. 打包并上传符合 GNU AGPLv3 Section 6(d) 要求的自包含对应源码归档 `voice-ime-<tag>-source.tar.gz`（含完整补丁后的 `_epicenter` 源码与 `asr_server/`、`scripts/`、`whispering-l10n/`、`LICENSE`、`THIRD_PARTY_NOTICES.md`，排除 `.git`/`node_modules`/`target`）。
 
 ---
@@ -163,7 +163,7 @@ git -C D:\A1\voice-ime push origin v7.12.0
 
 ### 首次安装（一次性）
 
-1. 前往 `https://github.com/JoshuaChen2008/voice-ime/releases/latest` 下载并运行 `Whispering_*_x64-setup.exe`（用户级安装，无需管理员权限）。
+1. 前往 `https://github.com/JoshuaChen2008/voice-ime/releases/latest` 下载并运行 `voice-ime_*_x64-setup.exe`（用户级安装，无需管理员权限）。
 2. （如需本地 GPU 语音识别，推荐 NVIDIA CUDA 12）创建本地虚拟环境并安装 [`asr_server/requirements.txt`](../asr_server/requirements.txt)（包含 `fastapi`、`uvicorn`、`python-multipart`、`numpy`、`websockets` 与 `transcribe-cpp[cu12]`）：
    ```powershell
    # 非 D: 盘便携默认路径（客户端 asr_manager.rs 自动发现；若使用 D:\Whispering 则替换为 D:\Whispering\asr-venv）
@@ -201,7 +201,7 @@ git -C D:\A1\voice-ime push origin v7.12.0
 
 1. 完成首版 `v7.12.0` 发布（或本地运行 `.\whispering-l10n\apply-and-build.ps1 -BundleNsis -SkipInstall`）。
 2. 完全退出运行中的 `Whispering`（保留 `D:\Whispering\whispering.exe.orig` 作为回滚备份）。
-3. 运行一次 `Whispering_7.12.0_x64-setup.exe`，安装目录选择现有的 `D:\Whispering`（不会触碰 `Model/`、`asr-venv/`、`data/`）。
+3. 运行一次 `voice-ime_7.12.0_x64-setup.exe`，安装目录选择现有的 `D:\Whispering`（不会触碰 `Model/`、`asr-venv/`、`data/`）。
 4. 重启后确认「设置 -> 通用」中显示版本号 `7.12.0`，且点击「检查更新」提示已是最新版本。之后发版只需在 `JoshuaChen2008/voice-ime` 打新 Tag（如 `v7.12.1`），本机与其他客户端都会收到一键升级提示。
 
 ---

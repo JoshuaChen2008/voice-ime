@@ -403,6 +403,147 @@ class LiveSessionTests(unittest.TestCase):
         self.assertEqual(res.text, "段1。")
         self.assertEqual(len(tail_calls), 0)
 
+    def test_on_quiet_and_on_resume_state_machine_and_close_suppression(self) -> None:
+        events: list[tuple[str, object]] = []
+        call_idx = 0
+
+        def submit(pcm_bytes: bytes, final: bool) -> Future:
+            nonlocal call_idx
+            del pcm_bytes, final
+            call_idx += 1
+            fut: Future = Future()
+            fut.set_result((f"停顿文本{call_idx}。", 9.0))
+            return fut
+
+        session = live_asr.LiveSession(
+            submit,
+            on_text=lambda txt, n: events.append(("text", (txt, n))),
+            on_quiet=lambda txt, n: events.append(("quiet", (txt, n))),
+            on_resume=lambda: events.append(("resume", None)),
+        )
+
+        # 1. Speak 1.0s + pause 0.45s -> emits text then quiet ONCE
+        seg1 = np.concatenate([_noise(0.3, rms=0.0003), _tone(1.0, amp=0.12), _noise(0.45, rms=0.0003)])
+        raw1 = seg1.astype("<f4").tobytes()
+        for off in range(0, len(raw1), 6400):
+            session.feed(raw1[off : off + 6400])
+
+        quiet_events = [e for e in events if e[0] == "quiet"]
+        resume_events = [e for e in events if e[0] == "resume"]
+        self.assertEqual(len(quiet_events), 1)
+        self.assertEqual(quiet_events[0][1], ("停顿文本1。", 1))
+        self.assertEqual(len(resume_events), 0)
+
+        # 2. Extra silence + 40ms keyboard click (<100ms NEW_SPEECH_FRAMES) -> MUST NOT re-fire quiet or resume
+        click_seg = np.concatenate([
+            _noise(0.3, rms=0.0003),
+            _tone(0.04, amp=0.15, freq_hz=1200.0),
+            _noise(0.4, rms=0.0003),
+        ]).astype("<f4").tobytes()
+        for off in range(0, len(click_seg), 6400):
+            session.feed(click_seg[off : off + 6400])
+        self.assertEqual(len([e for e in events if e[0] == "quiet"]), 1)
+        self.assertEqual(len([e for e in events if e[0] == "resume"]), 0)
+
+        # 3. Sustained speech resumption -> fires resume, then new pause -> fires second quiet
+        seg2 = np.concatenate([_tone(0.8, amp=0.12), _noise(0.45, rms=0.0003)]).astype("<f4").tobytes()
+        for off in range(0, len(seg2), 6400):
+            session.feed(seg2[off : off + 6400])
+        self.assertEqual(len([e for e in events if e[0] == "resume"]), 1)
+        self.assertEqual(len([e for e in events if e[0] == "quiet"]), 2)
+        # Verify ordering: resume strictly precedes second text/quiet
+        resume_idx = next(i for i, e in enumerate(events) if e[0] == "resume")
+        second_quiet_idx = [i for i, e in enumerate(events) if e[0] == "quiet"][1]
+        self.assertLess(resume_idx, second_quiet_idx)
+
+        # 4. Hints update during pause invalidates active quiet via resume, then emits updated quiet
+        session.mark_tail_dirty()
+        self.assertEqual(len([e for e in events if e[0] == "resume"]), 2)
+        self.assertEqual(len([e for e in events if e[0] == "quiet"]), 3)
+
+        # 5. After close(), further feeds and late futures NEVER fire callbacks
+        events_before_close = len(events)
+        session.close()
+        session.feed(_tone(0.5, amp=0.12).astype("<f4").tobytes())
+        session.mark_tail_dirty()
+        self.assertEqual(len(events), events_before_close)
+
+        # 6. Running async future completing after close() must NOT fire on_text or on_quiet
+        deferred: list[Future] = []
+        late_events: list[str] = []
+
+        def submit_async(_pcm: bytes, _final: bool) -> Future:
+            f: Future = Future()
+            deferred.append(f)
+            return f
+
+        s2 = live_asr.LiveSession(
+            submit_async,
+            on_text=lambda _t, _n: late_events.append("text"),
+            on_quiet=lambda _t, _n: late_events.append("quiet"),
+            on_resume=lambda: late_events.append("resume"),
+        )
+        for off in range(0, len(raw1), 6400):
+            s2.feed(raw1[off : off + 6400])
+        self.assertEqual(len(deferred), 1)
+        # Transition future to RUNNING so close() cannot cancel it, then complete after close()
+        self.assertTrue(deferred[0].set_running_or_notify_cancel())
+        s2.close()
+        deferred[0].set_result(("晚到的文本。", 5.0))
+        self.assertEqual(late_events, [])
+
+        # 7. Cross-thread race regression (H-1): resume arriving while _job_done waits to emit
+        #    MUST suppress the stale quiet (never emitting resume -> quiet in inverted order).
+        race_events: list[str] = []
+        race_futures: list[Future] = []
+
+        def submit_race(_pcm: bytes, _final: bool) -> Future:
+            f: Future = Future()
+            race_futures.append(f)
+            return f
+
+        s3 = live_asr.LiveSession(
+            submit_race,
+            on_text=lambda _t, _n: race_events.append("text"),
+            on_quiet=lambda _t, _n: race_events.append("quiet"),
+            on_resume=lambda: race_events.append("resume"),
+        )
+        for off in range(0, len(raw1), 6400):
+            s3.feed(raw1[off : off + 6400])
+        self.assertEqual(len(race_futures), 1)
+        self.assertTrue(race_futures[0].set_running_or_notify_cancel())
+
+        # Hold _emit_lock on main thread while worker completes _job_done (capturing quiet_epoch=0,
+        # then blocking on _emit_lock), then feed speech resumption (incrementing quiet_epoch=1)
+        # before releasing _emit_lock -> stale quiet MUST be dropped cleanly!
+        worker_ready = threading.Event()
+
+        def _complete_in_worker() -> None:
+            worker_ready.set()
+            race_futures[0].set_result(("竞态片段。", 4.0))
+
+        with s3._emit_lock:
+            t = threading.Thread(target=_complete_in_worker)
+            t.start()
+            self.assertTrue(worker_ready.wait(timeout=2.0))
+            # Wait until _job_done updated _quiet_pause_end and reached _emit_lock
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline:
+                with s3._lock:
+                    if s3._quiet_pause_end is not None:
+                        break
+                time.sleep(0.005)
+            # Simulate speech resumption updating state under _lock before quiet was dispatched
+            with s3._lock:
+                self.assertIsNotNone(s3._quiet_pause_end)
+                s3._in_pause = False
+                s3._quiet_pause_end = None
+                s3._quiet_epoch += 1
+        t.join(timeout=2.0)
+        self.assertFalse(t.is_alive())
+        self.assertNotIn("quiet", race_events)
+        s3.close()
+
 
 class _RecordingFakeModel:
     def __init__(self, path: str, on_run=None) -> None:
@@ -640,19 +781,28 @@ class LiveServerIntegrationTests(unittest.TestCase):
                         for off in range(0, len(clip_bytes), 6400):
                             await ws.send(clip_bytes[off : off + 6400])
 
-                        # Wait for pause preview
+                        # Wait for pause preview + quiet frame
                         msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=5.0))
                         self.assertEqual(msg["type"], "text")
                         self.assertIn("Whispering", msg["text"])
+                        q1 = json.loads(await asyncio.wait_for(ws.recv(), timeout=5.0))
+                        self.assertEqual(q1["type"], "quiet")
+                        self.assertEqual(q1["text"], msg["text"])
+                        self.assertEqual(q1["pieces"], 1)
 
-                        # Send mid-recording OCR hints -> invalidates tail & re-decodes with enriched vocab
+                        # Send mid-recording OCR hints -> invalidates active quiet (resume) & re-decodes with enriched vocab
                         await ws.send(json.dumps({
                             "type": "hints",
                             "vocabulary": ["Whispering", "DeepSeek"],
                         }))
+                        r1 = json.loads(await asyncio.wait_for(ws.recv(), timeout=5.0))
+                        self.assertEqual(r1, {"type": "resume"})
                         msg2 = json.loads(await asyncio.wait_for(ws.recv(), timeout=5.0))
                         self.assertEqual(msg2["type"], "text")
                         self.assertIn("DeepSeek", msg2["text"])
+                        q2 = json.loads(await asyncio.wait_for(ws.recv(), timeout=5.0))
+                        self.assertEqual(q2["type"], "quiet")
+                        self.assertEqual(q2["text"], msg2["text"])
 
                         # Stop handshake -> stopped ACK
                         await ws.send(json.dumps({"type": "stop"}))
@@ -802,6 +952,55 @@ class LiveServerIntegrationTests(unittest.TestCase):
                     self.assertLess(redecoded_samples, len(long_clip) // 2)
                     self.assertIn("LateOcrTerm", redecoded_kwargs.get("vocabulary") or [])
                     self.assertIn("LateOcrTerm", str(data_lv["text"]))
+
+                    # 8. Live speech -> pause (quiet) -> click (ignored) -> resume speech (resume) -> pause (quiet)
+                    seg_a = np.concatenate([
+                        _noise(0.3, rms=0.0003),
+                        _tone(1.0, amp=0.12),
+                        _noise(0.45, rms=0.0003),
+                    ]).astype("<f4").tobytes()
+                    click_only = np.concatenate([
+                        _tone(0.04, amp=0.15, freq_hz=1200.0),
+                        _noise(0.25, rms=0.0003),
+                    ]).astype("<f4").tobytes()
+                    seg_b = np.concatenate([
+                        _tone(0.8, amp=0.12),
+                        _noise(0.45, rms=0.0003),
+                    ]).astype("<f4").tobytes()
+
+                    async with websockets.connect(ws_url) as ws_spec:
+                        await ws_spec.send(json.dumps({
+                            "type": "start",
+                            "session": "sess-quiet-resume",
+                            "format": "f32le",
+                            "sample_rate": 16000,
+                            "channels": 1,
+                            "model": "qwen3-asr-1.7b",
+                            "language": "zh",
+                        }))
+                        for off in range(0, len(seg_a), 6400):
+                            await ws_spec.send(seg_a[off : off + 6400])
+                        f_t1 = json.loads(await asyncio.wait_for(ws_spec.recv(), timeout=5.0))
+                        f_q1 = json.loads(await asyncio.wait_for(ws_spec.recv(), timeout=5.0))
+                        self.assertEqual(f_t1["type"], "text")
+                        self.assertEqual(f_q1["type"], "quiet")
+
+                        # Short click must NOT emit resume
+                        await ws_spec.send(click_only)
+                        with self.assertRaises(asyncio.TimeoutError):
+                            await asyncio.wait_for(ws_spec.recv(), timeout=0.15)
+
+                        # Sustained speech resumes -> emits resume, then second pause -> text + quiet
+                        for off in range(0, len(seg_b), 6400):
+                            await ws_spec.send(seg_b[off : off + 6400])
+                        f_res = json.loads(await asyncio.wait_for(ws_spec.recv(), timeout=5.0))
+                        self.assertEqual(f_res, {"type": "resume"})
+                        f_t2 = json.loads(await asyncio.wait_for(ws_spec.recv(), timeout=5.0))
+                        f_q2 = json.loads(await asyncio.wait_for(ws_spec.recv(), timeout=5.0))
+                        self.assertEqual(f_t2["type"], "text")
+                        self.assertEqual(f_q2["type"], "quiet")
+
+                        await ws_spec.send(json.dumps({"type": "cancel"}))
 
                 asyncio.run(_scenario())
             finally:

@@ -52,7 +52,13 @@ DEFAULT_LANGUAGE = os.environ.get("ASR_DEFAULT_LANGUAGE", "zh").strip().lower()
 FALLBACK_LANGUAGE = os.environ.get("ASR_FALLBACK_LANGUAGE", "zh").strip().lower()
 LANGUAGE_GUARD = os.environ.get("ASR_LANGUAGE_GUARD", "1").strip().lower() not in {"0", "false", "off", "no"}
 AUDIO_PREPROCESS = os.environ.get("ASR_AUDIO_PREPROCESS", "gentle").strip().lower()
-IDLE_UNLOAD_SECONDS = int(os.environ.get("ASR_IDLE_UNLOAD_SECONDS", "300"))
+IDLE_UNLOAD_SECONDS = int(os.environ.get("ASR_IDLE_UNLOAD_SECONDS", "3600"))
+PRELOAD_ON_STARTUP = os.environ.get("ASR_PRELOAD_ON_STARTUP", "1").strip().lower() not in {
+    "0",
+    "false",
+    "off",
+    "no",
+}
 FFMPEG_BIN = os.environ.get("FFMPEG_BIN", "ffmpeg")
 ALLOW_REMOTE_LIVE = os.environ.get("ASR_ALLOW_REMOTE_LIVE", "0").strip().lower() in {"1", "true", "yes"}
 MAX_LIVE_SESSIONS = max(1, int(os.environ.get("ASR_MAX_LIVE_SESSIONS", "4")))
@@ -118,35 +124,40 @@ def _quant_sort_key(path: Path) -> tuple[int, str]:
     return (_QUANT_PRIORITY.get(quant, 50), path.name.lower())
 
 
+def _model_candidates_for_name(name: str, ggufs: list[Path]) -> list[Path]:
+    clean = name.strip().replace("\\", "/").split("/")[-1]
+    if not clean:
+        return []
+    clean_low = clean.lower()
+    candidates: list[Path] = [MODEL_DIR / clean, MODEL_DIR / f"{clean}.gguf"]
+    # Exact case-insensitive filename or stem match
+    for p in ggufs:
+        if p.name.lower() == clean_low or p.stem.lower() == clean_low:
+            candidates.append(p)
+    # Allow alias like "cohere-transcribe-2.0" or "qwen3-asr-1.7b" to match DEFAULT_MODEL or best-quant prefix match.
+    if DEFAULT_MODEL.lower().startswith(clean_low):
+        candidates.append(MODEL_DIR / DEFAULT_MODEL)
+    prefix_matches = [
+        p
+        for p in ggufs
+        if p.name.lower().startswith(clean_low) or (_model_alias_for_stem(p.stem) or "") == clean_low
+    ]
+    prefix_matches.sort(key=_quant_sort_key)
+    candidates.extend(prefix_matches)
+    return candidates
+
+
 def resolve_model_path(requested: str | None) -> Path:
     if not MODEL_DIR.is_dir():
         raise HTTPException(status_code=500, detail=f"Model directory missing: {MODEL_DIR}")
 
     ggufs = sorted(MODEL_DIR.glob("*.gguf"), key=lambda p: p.name.lower())
     candidates: list[Path] = []
-    if requested:
-        clean = requested.strip().replace("\\", "/").split("/")[-1]
-        if clean:
-            clean_low = clean.lower()
-            exact = MODEL_DIR / clean
-            with_ext = MODEL_DIR / f"{clean}.gguf"
-            candidates.extend([exact, with_ext])
-            # Exact case-insensitive filename or stem match
-            for p in ggufs:
-                if p.name.lower() == clean_low or p.stem.lower() == clean_low:
-                    candidates.append(p)
-            # Allow alias like "cohere-transcribe-2.0" or "qwen3-asr-1.7b" to match DEFAULT_MODEL or best-quant prefix match.
-            if DEFAULT_MODEL.lower().startswith(clean_low):
-                candidates.append(MODEL_DIR / DEFAULT_MODEL)
-            prefix_matches = [
-                p
-                for p in ggufs
-                if p.name.lower().startswith(clean_low) or (_model_alias_for_stem(p.stem) or "") == clean_low
-            ]
-            prefix_matches.sort(key=_quant_sort_key)
-            candidates.extend(prefix_matches)
+    if requested and requested.strip():
+        candidates.extend(_model_candidates_for_name(requested, ggufs))
 
-    candidates.append(MODEL_DIR / DEFAULT_MODEL)
+    # Resolve DEFAULT_MODEL with full alias support too (handles e.g. ASR_DEFAULT_MODEL="cohere-transcribe-2.0").
+    candidates.extend(_model_candidates_for_name(DEFAULT_MODEL, ggufs))
     for path in candidates:
         if path.is_file():
             return path
@@ -655,6 +666,7 @@ class ModelManager:
         self._meta_lock = threading.Lock()
         self._model: transcribe_cpp.Model | None = None
         self._model_path: Path | None = None
+        self._warmed_model_path: Path | None = None
         self._loaded_model_path: Path | None = None
         self._loaded_device: str | None = None
         self._loaded_arch: str | None = None
@@ -805,6 +817,7 @@ class ModelManager:
         finally:
             self._model = None
             self._model_path = None
+            self._warmed_model_path = None
 
     def unload(self, reason: str = "manual") -> bool:
         # Cancel queued background live jobs BEFORE waiting on self._lock so manual unload/shutdown
@@ -887,8 +900,19 @@ class ModelManager:
             if model_path in (
                 self._loading_model_path,
                 self._warmup_inflight_path,
-                self._pending_warmup_path,
             ):
+                # Cancel any superseded pending switch (e.g. A loading -> warmup(B) -> warmup(A))
+                # so the worker does not unload A and load B after A finishes.
+                if (
+                    self._pending_warmup_path is not None
+                    and self._pending_warmup_path != model_path
+                ):
+                    self._pending_warmup_path = None
+                return {
+                    "status": "loading",
+                    "model": model_path.name,
+                }
+            if model_path == self._pending_warmup_path:
                 return {
                     "status": "loading",
                     "model": model_path.name,
@@ -918,6 +942,36 @@ class ModelManager:
             "model": model_path.name,
         }
 
+    def _run_warmup_inference_locked(self, model: transcribe_cpp.Model, path: Path) -> None:
+        """Run a short silent dummy pass so CUDA kernels and scratch buffers allocate ahead of speech."""
+        dummy_pcm = np.zeros(TARGET_SAMPLE_RATE // 2, dtype=np.float32)  # 0.5 s at 16 kHz
+        kwargs: dict[str, object] = {}
+        eff_lang = _resolve_effective_language(None)
+        if eff_lang and eff_lang != "auto":
+            supported_langs: set[str] | None = None
+            try:
+                caps = getattr(model, "capabilities", None)
+                langs = getattr(caps, "languages", None) if caps is not None else None
+                if langs:
+                    supported_langs = {
+                        str(code).strip().lower() for code in langs if str(code).strip()
+                    }
+            except Exception:
+                supported_langs = None
+            if supported_langs is None and "cohere" in path.name.lower():
+                supported_langs = COHERE_V2_LANGUAGES
+            if supported_langs is None or eff_lang in supported_langs:
+                kwargs["language"] = eff_lang
+
+        t0 = time.perf_counter()
+        try:
+            with model.session() as session:
+                session.run(dummy_pcm, **kwargs)
+            dt_ms = (time.perf_counter() - t0) * 1000.0
+            log.info("Warmed up CUDA/inference graph for %s in %.0f ms", path.name, dt_ms)
+        except Exception:
+            log.warning("Dummy warmup inference failed for %s (model remains loaded)", path.name, exc_info=True)
+
     def _warmup_worker(self) -> None:
         while True:
             with self._meta_lock:
@@ -936,7 +990,14 @@ class ModelManager:
                     with self._meta_lock:
                         cancelled = self._stop_event.is_set() or (target_gen != self._unload_gen)
                     if not cancelled:
-                        self._ensure_loaded_locked(target)
+                        model = self._ensure_loaded_locked(target)
+                        with self._meta_lock:
+                            still_valid = not self._stop_event.is_set() and (target_gen == self._unload_gen)
+                        if still_valid and self._warmed_model_path != target:
+                            self._run_warmup_inference_locked(model, target)
+                            self._warmed_model_path = target
+                            with self._meta_lock:
+                                self._last_used = time.monotonic()
                         if self._stop_event.is_set():
                             self._unload_locked(reason="shutdown")
                     with self._meta_lock:
@@ -1181,6 +1242,7 @@ class ModelManager:
                         )
                         text = bare_text
 
+            self._warmed_model_path = model_path
             with self._meta_lock:
                 self._last_used = time.monotonic()
             return text, elapsed_ms, used_lang, guard_retried
@@ -1275,20 +1337,38 @@ def _is_loopback_host(host: str | None) -> bool:
     return host in {"127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost"}
 
 
+def _trigger_startup_preload() -> None:
+    """Kick off non-blocking background model load + dummy inference on server boot."""
+    if not PRELOAD_ON_STARTUP or not MODEL_DIR.is_dir():
+        return
+    try:
+        model_path = resolve_model_path(None)
+    except HTTPException:
+        log.info("Startup preload skipped: no .gguf model found in %s", MODEL_DIR)
+        return
+    try:
+        res = manager.warmup(model_path)
+        log.info("Startup preload scheduled: %s (%s)", model_path.name, res.get("status"))
+    except Exception:
+        log.warning("Startup preload failed to schedule for %s", model_path.name, exc_info=True)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     log.info(
-        "ASR server starting | model_dir=%s | default=%s | lang=%s | guard=%s | preprocess=%s | idle_unload=%ss | live_ws=%s",
+        "ASR server starting | model_dir=%s | default=%s | lang=%s | guard=%s | preprocess=%s | idle_unload=%ss | preload=%s | live_ws=%s",
         MODEL_DIR,
         DEFAULT_MODEL,
         DEFAULT_LANGUAGE or "auto",
         LANGUAGE_GUARD,
         AUDIO_PREPROCESS,
-        IDLE_UNLOAD_SECONDS,
+        manager._idle_unload_seconds(),
+        PRELOAD_ON_STARTUP,
         has_websocket_support(),
     )
     log.info("Available backends: %s", manager.get_backends())
     manager.start()
+    _trigger_startup_preload()
     try:
         yield
     finally:
@@ -1469,9 +1549,17 @@ async def live_dictation(ws: WebSocket) -> None:
                 def _on_preview(text: str, pieces: int) -> None:
                     _post({"type": "text", "text": text, "pieces": pieces})
 
+                def _on_quiet(text: str, pieces: int) -> None:
+                    _post({"type": "quiet", "text": text, "pieces": pieces})
+
+                def _on_resume() -> None:
+                    _post({"type": "resume"})
+
                 live_session = live_asr.LiveSession(
                     _submit_live,
                     on_text=_on_preview,
+                    on_quiet=_on_quiet,
+                    on_resume=_on_resume,
                     enable_hpf=(AUDIO_PREPROCESS == "gentle"),
                 )
                 entry = LiveDictationEntry(

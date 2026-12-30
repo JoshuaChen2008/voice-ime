@@ -6,15 +6,24 @@ import {
 	syncLexiconConfig,
 } from '$lib/services/desktop/lexicon-bridge';
 import { applyAutoApplyRules } from '$lib/services/isomorphic/dictionary/autoApply';
+import type { DictionaryStore } from '$lib/services/isomorphic/dictionary/schema';
 import {
 	createExtractor,
 	type ExtractOptions,
 	resolveExtractorModel,
 } from '$lib/services/isomorphic/dictionary/extractor';
 import {
+	DICTIONARY_EXTRACTOR_TIMEOUT_MS,
+	resolveAndComplete,
+} from '$lib/services/isomorphic/providers';
+import {
 	hasAppliedAutoRulesForRecording,
 	recordAppliedAutoRules,
 } from '$lib/stores/last-dictation.svelte';
+import {
+	ensureProvidersMigrated,
+	providers,
+} from '$lib/stores/providers.svelte';
 import { settings } from '$lib/stores/settings.svelte';
 
 const storage = services.dictionary;
@@ -33,21 +42,32 @@ const extractor = createExtractor(
 		};
 	},
 	async ({ settings: options, systemPrompt, userPrompt }) => {
-		const selected = settings.value['transformations.selectedTransformationId'];
-		let transformationModel = '';
-		if (!options.extractorModel.trim() && selected) {
-			const { data } = await services.db.transformations.getById(selected);
-			const custom = data?.steps.find(
-				(step) =>
-					step.type === 'prompt_transform' &&
-					step['prompt_transform.inference.provider'] === 'Custom',
+		await ensureProvidersMigrated();
+		const registry = providers.value;
+		const preferredRef =
+			registry.activeExtractorModel ?? registry.activePolishModel;
+
+		if (preferredRef) {
+			const response = await resolveAndComplete(
+				registry,
+				{
+					mode: 'override',
+					providerId: preferredRef.providerId,
+					modelId: preferredRef.modelId,
+				},
+				{ systemPrompt, userPrompt },
+				{
+					timeoutMs: DICTIONARY_EXTRACTOR_TIMEOUT_MS,
+					allowFallback: true,
+				},
 			);
-			transformationModel =
-				custom?.['prompt_transform.inference.provider.Custom.model']?.trim() ??
-				'';
+			if (response.error) throw response.error;
+			return response.data.text;
 		}
+
+		// Legacy fallback when no provider cards have been configured yet.
 		const response = await services.completions.custom.complete({
-			model: resolveExtractorModel(options.extractorModel, transformationModel),
+			model: resolveExtractorModel(options.extractorModel, null),
 			baseUrl:
 				options.extractorBaseUrl.trim() ||
 				settings.value['completion.custom.baseUrl'].trim(),
@@ -76,6 +96,30 @@ function mutation<T, U>(
 			return result;
 		},
 	});
+}
+
+/**
+ * Pure read-only preview of deterministic `autoApply` rules.
+ * Never mutates `last-dictation` applied-rule state or dictionary hit counts.
+ * Used by pause-time speculative polish to produce an identical `preFixed` string
+ * without causing any side effects before the recording stops.
+ */
+export async function previewAutoApply(
+	text: string,
+	storeOverride?: DictionaryStore | null,
+): Promise<string> {
+	if (!text) return text;
+	try {
+		let store = storeOverride ?? storage.getCachedStore();
+		if (!store) {
+			const { data } = await storage.load();
+			store = data ?? null;
+		}
+		if (!store) return text;
+		return applyAutoApplyRules(text, store).text;
+	} catch {
+		return text;
+	}
 }
 
 /**

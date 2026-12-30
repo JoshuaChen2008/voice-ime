@@ -13,6 +13,7 @@
 		normalizeSpeachesModelAlias,
 	} from '$lib/services/isomorphic/transcription/self-hosted/speaches';
 	import { settings } from '$lib/stores/settings.svelte';
+	import { transcriptionProfiles } from '$lib/stores/transcription-profiles.svelte';
 	import { updaterState } from '$lib/stores/updater.svelte';
 	import { vadRecorder } from '$lib/stores/vad-recorder.svelte';
 	import { Badge } from '@epicenter/ui/badge';
@@ -89,7 +90,7 @@
 				pathname === '/recordings' || pathname.startsWith('/recordings/'),
 		},
 		{
-			label: 'Transformations',
+			label: 'Polish Modes',
 			href: '/transformations',
 			icon: LayersIcon,
 			isActive: (pathname: string) =>
@@ -117,7 +118,7 @@
 		if (path === '/recordings' || path.startsWith('/recordings/'))
 			return 'Recordings';
 		if (path === '/transformations' || path.startsWith('/transformations/'))
-			return 'Transformations';
+			return 'Polish Modes';
 		if (path === '/dictionary') return 'Dictionary';
 		if (path === '/settings' || path.startsWith('/settings/'))
 			return 'Settings';
@@ -250,7 +251,7 @@
 				<rect x="220" y="384" width="72" height="10" rx="5" fill="#D5CEC2" />
 			</svg>
 			<span class="hidden font-semibold tracking-tight sm:inline" data-no-translate>
-				Whispering
+				voice-ime
 			</span>
 		</a>
 
@@ -450,8 +451,7 @@
 											)}
 											aria-pressed={isSelected}
 											onclick={() =>
-												settings.updateKey(
-													'transcription.speaches.modelId',
+												transcriptionProfiles.activateLocalSpeachesModel(
 													model.id,
 												)}
 										>

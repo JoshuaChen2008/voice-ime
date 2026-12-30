@@ -12,8 +12,36 @@ use tauri_plugin_http::reqwest::{redirect::Policy, Client, StatusCode};
 use tokio::time::{sleep, Instant};
 
 const DEFAULT_PORT: u16 = 8178;
+const DEFAULT_ASR_MODEL: &str = "Qwen3-ASR-1.7B-Q8_0.gguf";
+const DEFAULT_IDLE_UNLOAD_SECONDS: &str = "3600";
+const DEFAULT_PRELOAD_ON_STARTUP: &str = "1";
 const START_TIMEOUT: Duration = Duration::from_secs(25);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
+
+fn resolve_default_model_env(explicit: Option<&str>, env_override: Option<&str>) -> String {
+    explicit
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| env_override.map(str::trim).filter(|s| !s.is_empty()))
+        .unwrap_or(DEFAULT_ASR_MODEL)
+        .to_string()
+}
+
+fn resolve_idle_unload_env(env_override: Option<&str>) -> String {
+    env_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_IDLE_UNLOAD_SECONDS)
+        .to_string()
+}
+
+fn resolve_preload_env(env_override: Option<&str>) -> String {
+    env_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_PRELOAD_ON_STARTUP)
+        .to_string()
+}
 
 fn local_port(base_url: Option<&str>) -> Result<u16, String> {
     let Some(raw) = base_url.map(str::trim).filter(|v| !v.is_empty()) else {
@@ -340,7 +368,12 @@ fn gather_path_hints(app: &tauri::AppHandle) -> PathHints {
 }
 
 impl Managed {
-    fn spawn(port: u16, stop_on_exit: bool, paths: &AsrRuntimePaths) -> io::Result<Self> {
+    fn spawn(
+        port: u16,
+        stop_on_exit: bool,
+        paths: &AsrRuntimePaths,
+        default_model: Option<&str>,
+    ) -> io::Result<Self> {
         for path in [&paths.python, &paths.script] {
             if !path.is_file() {
                 return Err(io::Error::new(
@@ -351,6 +384,9 @@ impl Managed {
         }
         fs::create_dir_all(&paths.log_dir)?;
         let log = fs::File::create(paths.log_dir.join("asr-server.log"))?;
+        let env_model = env::var("ASR_DEFAULT_MODEL").ok();
+        let env_idle = env::var("ASR_IDLE_UNLOAD_SECONDS").ok();
+        let env_preload = env::var("ASR_PRELOAD_ON_STARTUP").ok();
         let mut cmd = Command::new(&paths.python);
         cmd.arg(&paths.script)
             .stdin(Stdio::null())
@@ -361,10 +397,16 @@ impl Managed {
             .env("ASR_MODEL_DIR", &paths.model_dir)
             .env(
                 "ASR_DEFAULT_MODEL",
-                env::var("ASR_DEFAULT_MODEL")
-                    .unwrap_or_else(|_| "Qwen3-ASR-1.7B-Q8_0.gguf".into()),
+                resolve_default_model_env(default_model, env_model.as_deref()),
             )
-            .env("ASR_IDLE_UNLOAD_SECONDS", "300")
+            .env(
+                "ASR_IDLE_UNLOAD_SECONDS",
+                resolve_idle_unload_env(env_idle.as_deref()),
+            )
+            .env(
+                "ASR_PRELOAD_ON_STARTUP",
+                resolve_preload_env(env_preload.as_deref()),
+            )
             .env("ASR_DEFAULT_LANGUAGE", "zh")
             .env("ASR_AUDIO_PREPROCESS", "gentle")
             .env("ASR_LANGUAGE_GUARD", "1")
@@ -511,7 +553,22 @@ pub async fn asr_get_status(base_url: Option<String>) -> AsrStatus {
     supervisor().status(port, result)
 }
 
-async fn start(port: u16, restart: bool, paths: AsrRuntimePaths) -> Result<AsrStatus, String> {
+async fn warmup_adopted_server(http: Client, port: u16, default_model: String) {
+    let payload = serde_json::json!({ "model": default_model });
+    let _ = http
+        .post(format!("{}/v1/warmup", endpoint(port)))
+        .timeout(Duration::from_secs(2))
+        .json(&payload)
+        .send()
+        .await;
+}
+
+async fn start(
+    port: u16,
+    restart: bool,
+    paths: AsrRuntimePaths,
+    default_model: Option<String>,
+) -> Result<AsrStatus, String> {
     {
         let mut guard = supervisor();
         if guard.exiting {
@@ -523,6 +580,15 @@ async fn start(port: u16, restart: bool, paths: AsrRuntimePaths) -> Result<AsrSt
     }
     let http = client()?;
     if let Some(health) = probe(&http, port).await? {
+        if let Some(model) = default_model
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            // Best-effort non-blocking warmup for adopted standby/external servers so the
+            // client-selected model is aligned in VRAM without blocking startup readiness.
+            tokio::spawn(warmup_adopted_server(http, port, model.to_string()));
+        }
         return Ok(supervisor().status(port, Ok(Some(health))));
     }
     {
@@ -537,7 +603,8 @@ async fn start(port: u16, restart: bool, paths: AsrRuntimePaths) -> Result<AsrSt
             process.starting = true;
         } else {
             guard.owned = Some(
-                Managed::spawn(port, guard.stop_on_exit, &paths).map_err(|e| e.to_string())?,
+                Managed::spawn(port, guard.stop_on_exit, &paths, default_model.as_deref())
+                    .map_err(|e| e.to_string())?,
             );
         }
         guard.last_error = None;
@@ -565,12 +632,13 @@ async fn start(port: u16, restart: bool, paths: AsrRuntimePaths) -> Result<AsrSt
 async fn ensure(
     app: &tauri::AppHandle,
     base_url: Option<String>,
+    default_model: Option<String>,
     restart: bool,
 ) -> Result<AsrStatus, String> {
     let port = local_port(base_url.as_deref())?;
     let paths = resolve_runtime_paths(&gather_path_hints(app));
     let _operation = START.lock().await;
-    let result = start(port, restart, paths).await;
+    let result = start(port, restart, paths, default_model).await;
     if let Err(error) = &result {
         let mut guard = supervisor();
         if let Some(p) = guard.owned.as_mut().filter(|p| p.port == port) {
@@ -585,16 +653,18 @@ async fn ensure(
 pub async fn asr_ensure_started(
     app: tauri::AppHandle,
     base_url: Option<String>,
+    default_model: Option<String>,
 ) -> Result<AsrStatus, String> {
-    ensure(&app, base_url, false).await
+    ensure(&app, base_url, default_model, false).await
 }
 
 #[tauri::command]
 pub async fn asr_restart(
     app: tauri::AppHandle,
     base_url: Option<String>,
+    default_model: Option<String>,
 ) -> Result<AsrStatus, String> {
-    ensure(&app, base_url, true).await
+    ensure(&app, base_url, default_model, true).await
 }
 
 #[tauri::command]
@@ -866,5 +936,110 @@ mod tests {
         assert_eq!(c_drive.model_dir, local_data.join("models"));
         assert_eq!(c_drive.log_dir, local_data.join("data"));
         Ok(())
+    }
+
+    #[test]
+    fn spawn_env_defaults_align_client_model_1h_keepalive_and_startup_preload() {
+        assert_eq!(
+            resolve_default_model_env(Some("  cohere-transcribe-2.0  "), Some("env-model")),
+            "cohere-transcribe-2.0"
+        );
+        assert_eq!(
+            resolve_default_model_env(Some("   "), Some("env-model.gguf")),
+            "env-model.gguf"
+        );
+        assert_eq!(
+            resolve_default_model_env(None, None),
+            "Qwen3-ASR-1.7B-Q8_0.gguf"
+        );
+        assert_eq!(resolve_idle_unload_env(None), "3600");
+        assert_eq!(resolve_idle_unload_env(Some("900")), "900");
+        assert_eq!(resolve_preload_env(None), "1");
+        assert_eq!(resolve_preload_env(Some("0")), "0");
+    }
+
+    #[tokio::test]
+    async fn adopted_running_server_triggers_best_effort_warmup_for_selected_model(
+    ) -> Result<(), String> {
+        use tokio::{
+            io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+            net::TcpListener,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|e| e.to_string())?;
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        let server = tokio::spawn(async move {
+            // 1) GET /health (standby server)
+            let (socket, _) = listener.accept().await?;
+            let mut stream = BufReader::new(socket);
+            let mut line = String::new();
+            stream.read_line(&mut line).await?;
+            assert_eq!(line.trim(), "GET /health HTTP/1.1");
+            loop {
+                line.clear();
+                if stream.read_line(&mut line).await? == 0 || line.trim().is_empty() {
+                    break;
+                }
+            }
+            let health_body = r#"{"status":"ok","loaded_model":null,"idle_unload_seconds":3600}"#;
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                health_body.len(),
+                health_body
+            );
+            stream.get_mut().write_all(reply.as_bytes()).await?;
+
+            // 2) Best-effort POST /v1/warmup with client's selected default_model
+            let (socket2, _) = listener.accept().await?;
+            let mut stream2 = BufReader::new(socket2);
+            let mut req_line = String::new();
+            stream2.read_line(&mut req_line).await?;
+            assert_eq!(req_line.trim(), "POST /v1/warmup HTTP/1.1");
+            let mut content_len = 0usize;
+            loop {
+                let mut hdr = String::new();
+                if stream2.read_line(&mut hdr).await? == 0 || hdr.trim().is_empty() {
+                    break;
+                }
+                if let Some((k, v)) = hdr.split_once(':') {
+                    if k.eq_ignore_ascii_case("content-length") {
+                        content_len = v.trim().parse().unwrap_or(0);
+                    }
+                }
+            }
+            let mut body_buf = vec![0u8; content_len];
+            stream2.read_exact(&mut body_buf).await?;
+            let parsed: serde_json::Value = serde_json::from_slice(&body_buf).unwrap();
+            assert_eq!(parsed["model"], "cohere-transcribe-2.0");
+            let ok = r#"{"status":"loading"}"#;
+            let reply2 = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                ok.len(),
+                ok
+            );
+            stream2.get_mut().write_all(reply2.as_bytes()).await?;
+            Ok::<_, io::Error>(())
+        });
+
+        let dummy_paths = AsrRuntimePaths {
+            python: PathBuf::from("nonexistent"),
+            script: PathBuf::from("nonexistent"),
+            model_dir: PathBuf::from("nonexistent"),
+            log_dir: PathBuf::from("nonexistent"),
+        };
+        let status = start(
+            port,
+            false,
+            dummy_paths,
+            Some("cohere-transcribe-2.0".to_string()),
+        )
+        .await?;
+        assert_eq!(status.state, "running");
+        tokio::time::timeout(Duration::from_secs(3), server)
+            .await
+            .map_err(|_| "Timed out waiting for adopted server /v1/warmup".to_string())?
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())
     }
 }

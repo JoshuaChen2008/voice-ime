@@ -438,7 +438,7 @@ jobs:
             ## voice-ime ${{ steps.meta.outputs.tag }} (Windows x64)
 
             ### 新用户首次安装
-            1. 下载并运行本页的 `Whispering_*_x64-setup.exe`（NSIS 安装包，支持用户级安装，无需管理员权限）。
+            1. 下载并运行本页的 `voice-ime_*_x64-setup.exe`（NSIS 安装包，支持用户级安装，无需管理员权限）。
             2. 如需本地 GPU 语音识别（推荐 NVIDIA CUDA 12），创建本地虚拟环境并安装依赖（包含 `python-multipart` 与 `transcribe-cpp[cu12]`）：
                ```powershell
                # 默认便携目录（非 D: 盘电脑自动识别；若沿用 D:\Whispering 则替换为 D:\Whispering\asr-venv）

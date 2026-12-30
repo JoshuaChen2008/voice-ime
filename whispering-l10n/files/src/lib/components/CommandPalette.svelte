@@ -50,6 +50,7 @@
 	import PinIcon from '@lucide/svelte/icons/pin';
 	import PlayIcon from '@lucide/svelte/icons/play';
 	import RotateCwIcon from '@lucide/svelte/icons/rotate-cw';
+	import ShieldIcon from '@lucide/svelte/icons/shield';
 	import SettingsIcon from '@lucide/svelte/icons/settings';
 	import SparklesIcon from '@lucide/svelte/icons/sparkles';
 	import SunIcon from '@lucide/svelte/icons/sun';
@@ -122,10 +123,10 @@
 			keywords: 'history transcripts audio 录音 记录 历史 转写',
 		},
 		{
-			label: 'Transformations',
+			label: 'Polish Modes',
 			href: '/transformations',
 			icon: LayersIcon,
-			keywords: 'post-processing polish prompts 后处理 润色 提示词 流程',
+			keywords: 'post-processing polish prompts mode 后处理 润色 模式 提示词 流程',
 		},
 		{
 			label: 'Dictionary',
@@ -137,7 +138,7 @@
 			label: 'General Settings',
 			href: '/settings',
 			icon: SettingsIcon,
-			keywords: 'preferences general 设置 通用 偏好',
+			keywords: 'preferences general 设置 常规 通用 偏好',
 		},
 		{
 			label: 'Recording Settings',
@@ -146,16 +147,22 @@
 			keywords: 'microphone cpal ffmpeg device 录音设置 麦克风 设备',
 		},
 		{
-			label: 'Transcription Settings',
+			label: 'Voice Transcription',
 			href: '/settings/transcription',
 			icon: SparklesIcon,
-			keywords: 'asr speaches model language 转写设置 模型 语言 语音识别',
+			keywords: 'asr speaches model language 转写 语音转写 模型 语言 语音识别',
 		},
 		{
-			label: 'API Keys',
+			label: 'Context & Privacy',
+			href: '/settings/context',
+			icon: ShieldIcon,
+			keywords: 'context privacy routing punctuation ocr 上下文 隐私 场景 标点',
+		},
+		{
+			label: 'API Configuration',
 			href: '/settings/api-keys',
 			icon: KeyRoundIcon,
-			keywords: 'credentials token deepseek openai 密钥 接口 api',
+			keywords: 'credentials token deepseek openai anthropic gemini provider model card relay 密钥 接口 模型 配置 中转 api',
 		},
 		{
 			label: 'Sound & Notifications',
@@ -168,6 +175,12 @@
 			href: isDesktop ? '/settings/shortcuts/global' : '/settings/shortcuts/local',
 			icon: KeyboardIcon,
 			keywords: 'hotkeys keybindings push to talk 快捷键 全局 按住说话',
+		},
+		{
+			label: 'Privacy & Analytics',
+			href: '/settings/analytics',
+			icon: ShieldIcon,
+			keywords: 'privacy analytics telemetry 隐私 统计 遥测',
 		},
 	] as const;
 

@@ -517,7 +517,7 @@ async fn handle_connection(
                 write_json_response(
                     &mut stream,
                     503,
-                    &error_json("Whispering dictionary bridge is starting; retry shortly"),
+                    &error_json("voice-ime dictionary bridge is starting; retry shortly"),
                     Some("Retry-After: 1"),
                 )
                 .await;
@@ -552,7 +552,7 @@ async fn handle_connection(
                     write_json_response(
                         &mut stream,
                         code,
-                        &error_json("Whispering dictionary bridge timed out or unavailable"),
+                        &error_json("voice-ime dictionary bridge timed out or unavailable"),
                         extra,
                     )
                     .await;

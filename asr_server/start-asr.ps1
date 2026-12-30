@@ -2,7 +2,8 @@ param(
     [int]$Port = 8178,
     [string]$ModelDir = "D:\Whispering\Model",
     [string]$DefaultModel = "Qwen3-ASR-1.7B-Q8_0.gguf",
-    [int]$IdleUnloadSeconds = 300,
+    [int]$IdleUnloadSeconds = 3600,
+    [string]$PreloadOnStartup = "1",
     [string]$VenvPython = "D:\Whispering\asr-venv\Scripts\python.exe",
     [string]$Backend = "auto",
     [string]$TranscriptStyle = "default",
@@ -21,6 +22,7 @@ $env:ASR_PORT = "$Port"
 $env:ASR_MODEL_DIR = $ModelDir
 $env:ASR_DEFAULT_MODEL = $DefaultModel
 $env:ASR_IDLE_UNLOAD_SECONDS = "$IdleUnloadSeconds"
+$env:ASR_PRELOAD_ON_STARTUP = $PreloadOnStartup
 $env:ASR_BACKEND = $Backend
 $env:ASR_TRANSCRIPT_STYLE = $TranscriptStyle
 $env:ASR_DEFAULT_LANGUAGE = $DefaultLanguage

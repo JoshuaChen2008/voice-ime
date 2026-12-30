@@ -23,7 +23,9 @@ function loadRegistryFromStorage(): ProviderRegistryState {
 		const raw = localStorage.getItem(API_PROVIDERS_STORAGE_KEY);
 		if (!raw) return createEmptyProviderRegistry();
 		const parsed: unknown = JSON.parse(raw);
-		return parseProviderRegistry(parsed);
+		return providerRegistryMutations.alignPriorityOrder(
+			parseProviderRegistry(parsed),
+		);
 	} catch (error) {
 		console.error(
 			'[providers] Failed to parse localStorage registry, falling back to empty:',
@@ -88,6 +90,24 @@ export const providers = (() => {
 			commit(providerRegistryMutations.toggleCardEnabled(state, cardId, enabled));
 		},
 
+		reorderCards(orderedCardIds: readonly string[]) {
+			commit(providerRegistryMutations.reorderCards(state, orderedCardIds));
+		},
+
+		moveCardByOffset(cardId: string, delta: -1 | 1) {
+			commit(providerRegistryMutations.moveCardByOffset(state, cardId, delta));
+		},
+
+		setCardPrimaryModel(cardId: string, modelId: string) {
+			commit(
+				providerRegistryMutations.setCardPrimaryModel(state, cardId, modelId),
+			);
+		},
+
+		promoteModelToPrimary(ref: ModelRef) {
+			commit(providerRegistryMutations.promoteModelToPrimary(state, ref));
+		},
+
 		setActivePolishModel(ref: ModelRef | null) {
 			commit(providerRegistryMutations.setActivePolishModel(state, ref));
 		},
@@ -144,7 +164,9 @@ export function ensureProvidersMigrated(): Promise<void> {
 					existingRegistry: providers.value,
 				});
 				if (plan.changed) {
-					providers.replace(plan.registry);
+					providers.replace(
+						providerRegistryMutations.alignPriorityOrder(plan.registry),
+					);
 				}
 			} catch (error) {
 				console.warn('[providers] Legacy migration skipped due to error:', error);

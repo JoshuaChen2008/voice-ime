@@ -1034,4 +1034,205 @@ describe('Per-card salvage persistence & V1/V2 -> V3 lazy migration', () => {
 		});
 		expect(parsedBlank.cards[0]?.note).toBeUndefined();
 	});
+
+	test('drag priority reordering promotes #1 card immediately and preserves independent single fallback', () => {
+		let state = createEmptyProviderRegistry();
+		const qwen = makeCard({
+			id: 'qwen',
+			name: '阿里云百炼',
+			models: [{ id: 'qwen3.7-max' }, { id: 'qwen-plus' }],
+		});
+		const claude = makeCard({
+			id: 'claude',
+			name: 'OpenRouter',
+			models: [{ id: 'claude-sonnet-4' }, { id: 'gpt-4.1-mini' }],
+		});
+		const deepseek = makeCard({
+			id: 'deepseek',
+			name: 'WorkBuddy',
+			models: [{ id: 'deepseek-v4.1-flash' }],
+		});
+
+		state = providerRegistryMutations.upsertCard(state, qwen);
+		state = providerRegistryMutations.upsertCard(state, claude);
+		state = providerRegistryMutations.upsertCard(state, deepseek);
+
+		// #1 is qwen3.7-max; designate #3 DeepSeek as sole fallback independent of rank
+		expect(state.activePolishModel).toEqual({
+			providerId: 'qwen',
+			modelId: 'qwen3.7-max',
+		});
+		state = providerRegistryMutations.setFallbackPolishModel(state, {
+			providerId: 'deepseek',
+			modelId: 'deepseek-v4.1-flash',
+		});
+		expect(state.fallbackPolishModel).toEqual({
+			providerId: 'deepseek',
+			modelId: 'deepseek-v4.1-flash',
+		});
+
+		// Select gpt-4.1-mini as Claude card's representative model without hijacking #1
+		state = providerRegistryMutations.setCardPrimaryModel(
+			state,
+			'claude',
+			'gpt-4.1-mini',
+		);
+		expect(state.activePolishModel).toEqual({
+			providerId: 'qwen',
+			modelId: 'qwen3.7-max',
+		});
+		expect(state.cards.find((c) => c.id === 'claude')?.models[0]?.id).toBe(
+			'gpt-4.1-mini',
+		);
+
+		// Drag Claude card to #1 -> activePolishModel immediately switches to gpt-4.1-mini;
+		// DeepSeek at #3 remains the sole fallback untouched!
+		state = providerRegistryMutations.reorderCards(state, [
+			'claude',
+			'qwen',
+			'deepseek',
+		]);
+		expect(state.cards.map((c) => c.id)).toEqual([
+			'claude',
+			'qwen',
+			'deepseek',
+		]);
+		expect(state.activePolishModel).toEqual({
+			providerId: 'claude',
+			modelId: 'gpt-4.1-mini',
+		});
+		expect(state.fallbackPolishModel).toEqual({
+			providerId: 'deepseek',
+			modelId: 'deepseek-v4.1-flash',
+		});
+
+		// Drag DeepSeek (current fallback) to #1 -> DeepSeek becomes primary and fallback clears so primary != fallback
+		state = providerRegistryMutations.reorderCards(state, [
+			'deepseek',
+			'claude',
+			'qwen',
+		]);
+		expect(state.activePolishModel).toEqual({
+			providerId: 'deepseek',
+			modelId: 'deepseek-v4.1-flash',
+		});
+		expect(state.fallbackPolishModel).toBeNull();
+
+		// Direct promotion from Home middle pill promotes qwen-plus to #1 and moves its model to front
+		state = providerRegistryMutations.promoteModelToPrimary(state, {
+			providerId: 'qwen',
+			modelId: 'qwen-plus',
+		});
+		expect(state.cards[0]?.id).toBe('qwen');
+		expect(state.cards[0]?.models[0]?.id).toBe('qwen-plus');
+		expect(state.activePolishModel).toEqual({
+			providerId: 'qwen',
+			modelId: 'qwen-plus',
+		});
+
+		// Disabling #1 card cascades activePolishModel to next enabled card; re-enabling appends at tail without hijacking #1
+		state = providerRegistryMutations.toggleCardEnabled(state, 'qwen', false);
+		expect(state.activePolishModel).toEqual({
+			providerId: 'deepseek',
+			modelId: 'deepseek-v4.1-flash',
+		});
+		state = providerRegistryMutations.toggleCardEnabled(state, 'qwen', true);
+		expect(state.activePolishModel).toEqual({
+			providerId: 'deepseek',
+			modelId: 'deepseek-v4.1-flash',
+		});
+		expect(state.cards[0]?.id).toBe('deepseek');
+		expect(state.cards[state.cards.length - 1]?.id).toBe('qwen');
+
+		// alignPriorityOrder aligns legacy storage where activePolishModel sat on card #2
+		const misaligned = {
+			...state,
+			cards: [deepseek, claude, qwen],
+			activePolishModel: { providerId: 'qwen', modelId: 'qwen-plus' },
+		};
+		const aligned = providerRegistryMutations.alignPriorityOrder(misaligned);
+		expect(aligned.cards[0]?.id).toBe('qwen');
+		expect(aligned.cards[0]?.models[0]?.id).toBe('qwen-plus');
+	});
+
+	test('upsertCard honors model reorder on #1 card, alignPriorityOrder heals 0-model/#1/stale refs, and setters reject invalid refs', () => {
+		const emptyCard = makeCard({
+			id: 'empty',
+			name: 'Empty Card',
+			models: [],
+		});
+		const primaryCard = makeCard({
+			id: 'primary',
+			name: 'Primary',
+			models: [{ id: 'm1' }, { id: 'm2' }],
+		});
+		const disabledCard = makeCard({
+			id: 'disabled',
+			name: 'Disabled',
+			enabled: false,
+			models: [{ id: 'm-off' }],
+		});
+
+		// 0-model card added first, then model-bearing card added -> model-bearing card moves to #1
+		let state = createEmptyProviderRegistry();
+		state = providerRegistryMutations.upsertCard(state, emptyCard);
+		state = providerRegistryMutations.upsertCard(state, primaryCard);
+		expect(state.cards[0]?.id).toBe('primary');
+		expect(state.activePolishModel).toEqual({
+			providerId: 'primary',
+			modelId: 'm1',
+		});
+
+		// Dragging 0-model card to index 0 still keeps active model card at #1
+		state = providerRegistryMutations.reorderCards(state, ['empty', 'primary']);
+		expect(state.cards[0]?.id).toBe('primary');
+		expect(state.activePolishModel).toEqual({
+			providerId: 'primary',
+			modelId: 'm1',
+		});
+
+		// Reordering models inside ProviderCardDialog on #1 card promotes the new models[0] instead of reverting
+		const reorderedPrimary: ProviderCard = {
+			...state.cards[0]!,
+			models: [{ id: 'm2' }, { id: 'm1' }],
+		};
+		state = providerRegistryMutations.upsertCard(state, reorderedPrimary);
+		expect(state.cards[0]?.models.map((m) => m.id)).toEqual(['m2', 'm1']);
+		expect(state.activePolishModel).toEqual({
+			providerId: 'primary',
+			modelId: 'm2',
+		});
+
+		// Setters ignore disabled or nonexistent models
+		state = providerRegistryMutations.upsertCard(state, disabledCard);
+		const beforeInvalid = state;
+		expect(
+			providerRegistryMutations.promoteModelToPrimary(state, {
+				providerId: 'primary',
+				modelId: 'nonexistent',
+			}),
+		).toBe(beforeInvalid);
+		expect(
+			providerRegistryMutations.setFallbackPolishModel(state, {
+				providerId: 'disabled',
+				modelId: 'm-off',
+			}),
+		).toBe(beforeInvalid);
+
+		// alignPriorityOrder heals corrupted storage (disabled primary + removed fallback + disabled card ahead of enabled)
+		const corrupted = {
+			...state,
+			cards: [disabledCard, emptyCard, primaryCard],
+			activePolishModel: { providerId: 'primary', modelId: 'deleted-model' },
+			fallbackPolishModel: { providerId: 'disabled', modelId: 'm-off' },
+		};
+		const healed = providerRegistryMutations.alignPriorityOrder(corrupted);
+		expect(healed.cards[0]?.id).toBe('primary');
+		expect(healed.cards[healed.cards.length - 1]?.id).toBe('disabled');
+		expect(healed.activePolishModel).toEqual({
+			providerId: 'primary',
+			modelId: 'm1',
+		});
+		expect(healed.fallbackPolishModel).toBeNull();
+	});
 });

@@ -23,18 +23,28 @@
 		type ThinkingEffortLevel,
 		testProviderConnection,
 	} from '$lib/services/isomorphic/providers';
+	import ArrowDownIcon from '@lucide/svelte/icons/arrow-down';
+	import ArrowUpIcon from '@lucide/svelte/icons/arrow-up';
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import CopyIcon from '@lucide/svelte/icons/copy';
 	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
+	import GripVerticalIcon from '@lucide/svelte/icons/grip-vertical';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
 	import PlayIcon from '@lucide/svelte/icons/play';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import ShieldAlertIcon from '@lucide/svelte/icons/shield-alert';
+	import ShieldCheckIcon from '@lucide/svelte/icons/shield-check';
 	import TrashIcon from '@lucide/svelte/icons/trash-2';
 	import ZapIcon from '@lucide/svelte/icons/zap';
 
 	let {
 		card,
+		rank = null,
+		canMoveUp = false,
+		canMoveDown = false,
+		draggable = false,
+		isDragging = false,
+		dropPosition = null,
 		activePolishModel,
 		fallbackPolishModel,
 		activeExtractorModel,
@@ -45,9 +55,23 @@
 		onSetDefault,
 		onSetFallback,
 		onSetExtractor,
+		onSelectCardModel,
+		onMoveUp,
+		onMoveDown,
+		onDragStart,
+		onDragOver,
+		onDragLeave,
+		onDrop,
+		onDragEnd,
 		onUpdateModel,
 	}: {
 		card: ProviderCard;
+		rank?: number | null;
+		canMoveUp?: boolean;
+		canMoveDown?: boolean;
+		draggable?: boolean;
+		isDragging?: boolean;
+		dropPosition?: 'before' | 'after' | null;
 		activePolishModel: ModelRef | null;
 		fallbackPolishModel: ModelRef | null;
 		activeExtractorModel: ModelRef | null;
@@ -56,8 +80,16 @@
 		onDelete: (card: ProviderCard) => void;
 		onToggleEnabled: (card: ProviderCard, enabled: boolean) => void;
 		onSetDefault: (ref: ModelRef) => void;
-		onSetFallback: (ref: ModelRef) => void;
-		onSetExtractor: (ref: ModelRef) => void;
+		onSetFallback: (ref: ModelRef | null) => void;
+		onSetExtractor: (ref: ModelRef | null) => void;
+		onSelectCardModel?: (cardId: string, modelId: string) => void;
+		onMoveUp?: (card: ProviderCard) => void;
+		onMoveDown?: (card: ProviderCard) => void;
+		onDragStart?: (card: ProviderCard, event: DragEvent) => void;
+		onDragOver?: (card: ProviderCard, event: DragEvent) => void;
+		onDragLeave?: (card: ProviderCard, event: DragEvent) => void;
+		onDrop?: (card: ProviderCard, event: DragEvent) => void;
+		onDragEnd?: () => void;
 		onUpdateModel?: (card: ProviderCard, model: ModelProfile) => void;
 	} = $props();
 
@@ -133,6 +165,7 @@
 		Record<string, { updatedAt: string; result: ConnectionTestResult }>
 	>({});
 	let openModelPopover = $state<string | null>(null);
+	let pointerStartedInControl = $state(false);
 
 	const cardTestResult = $derived(
 		cardTestState?.updatedAt === card.updatedAt ? cardTestState.result : null,
@@ -158,6 +191,49 @@
 		Boolean(preset?.apiKeyOptional) || isLoopbackUrl(card.baseUrl),
 	);
 	const needsApiKey = $derived(!card.apiKey.trim() && !isKeyOptional);
+
+	const isPrimaryCard = $derived(
+		card.enabled && activePolishModel?.providerId === card.id,
+	);
+	const isFallbackCard = $derived(
+		card.enabled && fallbackPolishModel?.providerId === card.id,
+	);
+	const representativeModel = $derived(card.models[0] ?? null);
+
+	function toggleCardFallback() {
+		if (!card.enabled || !representativeModel || isPrimaryCard) return;
+		if (isFallbackCard) {
+			onSetFallback(null);
+		} else {
+			onSetFallback({
+				providerId: card.id,
+				modelId: representativeModel.id,
+			});
+		}
+	}
+
+	function handlePointerDown(event: PointerEvent) {
+		const target = event.target as HTMLElement | null;
+		pointerStartedInControl = Boolean(
+			target?.closest(
+				'button:not([data-drag-handle]), input, select, textarea, a, [role="switch"], [data-no-drag]',
+			),
+		);
+	}
+
+	function handleDragStart(event: DragEvent) {
+		if (!draggable || pointerStartedInControl) {
+			event.preventDefault();
+			pointerStartedInControl = false;
+			return;
+		}
+		onDragStart?.(card, event);
+	}
+
+	function handleDragEndInternal() {
+		pointerStartedInControl = false;
+		onDragEnd?.();
+	}
 
 	async function runCardTest() {
 		if (testingCard) return;
@@ -192,25 +268,81 @@
 	}
 </script>
 
+<!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
-	class={card.enabled
-		? 'rounded-xl border border-border bg-card p-4 transition-colors'
-		: 'rounded-xl border border-border/70 bg-card/60 p-4 opacity-70 transition-colors'}
+	draggable={draggable ? 'true' : undefined}
+	onpointerdown={handlePointerDown}
+	onpointerup={() => (pointerStartedInControl = false)}
+	onpointercancel={() => (pointerStartedInControl = false)}
+	ondragstart={handleDragStart}
+	ondragover={(e) => onDragOver?.(card, e)}
+	ondragleave={(e) => onDragLeave?.(card, e)}
+	ondrop={(e) => onDrop?.(card, e)}
+	ondragend={handleDragEndInternal}
+	class={[
+		'relative rounded-xl border p-4 transition-all',
+		!card.enabled
+			? 'border-border/70 bg-card/60 opacity-70'
+			: isPrimaryCard
+				? 'border-[var(--voice-accent)] bg-[var(--voice-card-bright)] ring-1 ring-[var(--voice-accent-soft)]'
+				: isFallbackCard
+					? 'border-warning/45 bg-card'
+					: 'border-border bg-card',
+		isDragging ? 'scale-[0.99] opacity-45' : '',
+		dropPosition === 'before'
+			? 'before:pointer-events-none before:absolute before:-top-1.5 before:inset-x-2 before:h-0.5 before:rounded-full before:bg-[var(--voice-accent)]'
+			: '',
+		dropPosition === 'after'
+			? 'after:pointer-events-none after:absolute after:-bottom-1.5 after:inset-x-2 after:h-0.5 after:rounded-full after:bg-[var(--voice-accent)]'
+			: '',
+	]
+		.filter(Boolean)
+		.join(' ')}
 >
-	<!-- Row 1: Identity, endpoint summary, and direct controls -->
+	<!-- Row 1: Drag handle, priority rank, identity, and direct controls -->
 	<div class="flex flex-wrap items-start justify-between gap-3">
-		<div class="flex min-w-0 flex-1 items-start gap-3">
-			<div
-				data-no-translate
-				class={card.enabled
-					? 'flex size-9 shrink-0 items-center justify-center rounded-lg bg-[var(--voice-accent-soft)] font-mono text-xs font-semibold text-[var(--voice-accent-ink)]'
-					: 'flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-muted font-mono text-xs font-semibold text-muted-foreground'}
-			>
-				{monogram}
-			</div>
+		<div class="flex min-w-0 flex-1 items-start gap-2.5">
+			{#if draggable}
+				<button
+					type="button"
+					data-drag-handle
+					title="Drag to reorder priority"
+					aria-label={`Drag ${card.name} to reorder priority`}
+					onkeydown={(e) => {
+						if (e.key === 'ArrowUp' && canMoveUp) {
+							e.preventDefault();
+							onMoveUp?.(card);
+						} else if (e.key === 'ArrowDown' && canMoveDown) {
+							e.preventDefault();
+							onMoveDown?.(card);
+						}
+					}}
+					class="mt-0.5 flex h-8 w-5 shrink-0 cursor-grab items-center justify-center rounded-md text-muted-foreground/75 transition-colors hover:bg-muted hover:text-foreground active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+				>
+					<GripVerticalIcon class="size-4" />
+				</button>
+			{/if}
+
+			{#if rank !== null}
+				<div
+					data-no-translate
+					class={isPrimaryCard
+						? 'flex size-8 shrink-0 items-center justify-center rounded-lg bg-[var(--voice-accent)] font-mono text-xs font-bold text-white'
+						: 'flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/80 bg-[var(--voice-surface-low)] font-mono text-xs font-semibold text-muted-foreground'}
+				>
+					#{rank}
+				</div>
+			{:else}
+				<div
+					data-no-translate
+					class="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-muted font-mono text-xs font-semibold text-muted-foreground"
+				>
+					{monogram}
+				</div>
+			{/if}
 
 			<div class="min-w-0 flex-1 space-y-1">
-				<div class="flex flex-wrap items-center gap-2">
+				<div class="flex flex-wrap items-center gap-1.5">
 					<h3
 						data-no-translate
 						class="truncate text-sm font-semibold text-foreground"
@@ -220,6 +352,19 @@
 					<Badge variant="outline" class="h-5 px-1.5 text-[11px] font-normal">
 						<span data-no-translate>{protocolLabel}</span>
 					</Badge>
+					{#if isPrimaryCard}
+						<Badge
+							class="h-5 rounded-md bg-[var(--voice-accent-soft)] px-1.5 text-[11px] font-semibold text-[var(--voice-accent-ink)] hover:bg-[var(--voice-accent-soft)]"
+						>
+							Global primary
+						</Badge>
+					{:else if isFallbackCard}
+						<Badge
+							class="h-5 rounded-md bg-warning/15 px-1.5 text-[11px] font-semibold text-[var(--voice-warning-ink)] hover:bg-warning/15"
+						>
+							Sole fallback
+						</Badge>
+					{/if}
 					{#if card.thinkingMode === 'off'}
 						<Badge
 							variant="secondary"
@@ -259,15 +404,15 @@
 						</span>
 					{/if}
 					{#if displayHost}
-						<span data-no-translate class="truncate font-mono">
+						<span data-no-translate data-no-drag class="truncate font-mono select-text">
 							{displayHost}
 						</span>
 					{:else}
-						<span class="text-warning">Base URL not set</span>
+						<span class="text-[var(--voice-warning-ink)]">Base URL not set</span>
 					{/if}
 
 					{#if needsApiKey}
-						<span class="inline-flex items-center gap-1 text-warning">
+						<span class="inline-flex items-center gap-1 text-[var(--voice-warning-ink)]">
 							<ShieldAlertIcon class="size-3.5" />
 							API key required
 						</span>
@@ -301,6 +446,48 @@
 		</div>
 
 		<div class="flex shrink-0 items-center gap-1.5">
+			{#if card.enabled && !isPrimaryCard && representativeModel}
+				<Button
+					type="button"
+					size="sm"
+					variant={isFallbackCard ? 'secondary' : 'outline'}
+					aria-pressed={isFallbackCard}
+					title={isFallbackCard ? 'Clear fallback model' : 'Set as fallback model'}
+					class={isFallbackCard
+						? 'h-8 gap-1 border border-warning/35 bg-warning/15 px-2.5 text-xs font-medium text-[var(--voice-warning-ink)] hover:bg-warning/20'
+						: 'h-8 gap-1 px-2.5 text-xs'}
+					onclick={toggleCardFallback}
+				>
+					<ShieldCheckIcon class="size-3.5" />
+					{isFallbackCard ? 'Fallback ✓' : 'Set fallback'}
+				</Button>
+			{/if}
+
+			{#if draggable && (canMoveUp || canMoveDown)}
+				<div class="flex items-center rounded-lg border border-border/80 bg-[var(--voice-surface-low)]/60 p-0.5">
+					<button
+						type="button"
+						disabled={!canMoveUp}
+						title="Move up"
+						aria-label={`Move ${card.name} up`}
+						onclick={() => onMoveUp?.(card)}
+						class="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-card hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
+					>
+						<ArrowUpIcon class="size-3.5" />
+					</button>
+					<button
+						type="button"
+						disabled={!canMoveDown}
+						title="Move down"
+						aria-label={`Move ${card.name} down`}
+						onclick={() => onMoveDown?.(card)}
+						class="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-card hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
+					>
+						<ArrowDownIcon class="size-3.5" />
+					</button>
+				</div>
+			{/if}
+
 			<Button
 				type="button"
 				size="sm"
@@ -373,13 +560,14 @@
 		</div>
 	</div>
 
-	<!-- Row 2: Saved models strip with Popover action menus (zero accidental global switch) -->
+	<!-- Row 2: Saved models strip with Popover action menus -->
 	<div class="mt-3 flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-3">
-		{#each card.models as model (model.id)}
+		{#each card.models as model, modelIdx (model.id)}
 			{@const ref = { providerId: card.id, modelId: model.id }}
 			{@const isDefault = isSameModelRef(activePolishModel, ref)}
 			{@const isFallback = isSameModelRef(fallbackPolishModel, ref)}
 			{@const isExtractor = isSameModelRef(activeExtractorModel, ref)}
+			{@const isCardActive = modelIdx === 0}
 			{@const effectiveMode = resolveEffectiveThinkingMode(card, model)}
 			{@const effectiveEffort = resolveEffectiveThinkingEffort(card, model)}
 			{@const rawModelTest = modelTestStates[model.id]}
@@ -401,8 +589,22 @@
 							title={model.id}
 							class={isDefault
 								? 'inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg border border-[var(--voice-accent)]/40 bg-[var(--voice-accent-soft)] px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-[var(--voice-accent-soft)]/80'
-								: 'inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs text-foreground/90 transition-colors hover:bg-accent/60'}
+								: isFallback
+									? 'inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg border border-warning/40 bg-warning/10 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-warning/15'
+									: isCardActive && card.enabled
+										? 'inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg border border-foreground/20 bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent/60'
+										: 'inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg border border-border bg-background/70 px-2.5 text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground'}
 						>
+							{#if isCardActive && card.enabled}
+								<span
+									aria-hidden="true"
+									class={isDefault
+										? 'size-1.5 shrink-0 rounded-full bg-[var(--voice-accent)]'
+										: isFallback
+											? 'size-1.5 shrink-0 rounded-full bg-warning'
+											: 'size-1.5 shrink-0 rounded-full bg-foreground/55'}
+								></span>
+							{/if}
 							<span data-no-translate class="max-w-[220px] truncate font-mono text-[11px]">
 								{display}
 							</span>
@@ -411,7 +613,7 @@
 									Default
 								</span>
 							{:else if isFallback}
-								<span class="rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">
+								<span class="rounded bg-warning/15 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--voice-warning-ink)]">
 									Fallback
 								</span>
 							{/if}
@@ -457,7 +659,7 @@
 					{/snippet}
 				</Popover.Trigger>
 
-				<Popover.Content align="start" class="w-72 p-1.5">
+				<Popover.Content align="start" class="w-80 p-1.5">
 					<div class="border-b border-border/60 px-2 py-1.5">
 						<div data-no-translate class="truncate font-mono text-xs font-medium">
 							{model.id}
@@ -534,22 +736,41 @@
 							}}
 						>
 							<CheckIcon class="size-3.5" />
-							{isDefault ? 'Current default model' : 'Set as default polish model'}
+							{isDefault
+								? 'Current default model'
+								: 'Promote to global primary (#1)'}
 						</Button>
+
+						{#if !isCardActive && !isPrimaryCard && onSelectCardModel}
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								class="h-8 justify-start px-2 text-xs font-normal"
+								disabled={!card.enabled}
+								onclick={() => {
+									onSelectCardModel(card.id, model.id);
+									openModelPopover = null;
+								}}
+							>
+								<ArrowUpIcon class="size-3.5 opacity-70" />
+								Use as this card's active model
+							</Button>
+						{/if}
 
 						<Button
 							type="button"
 							variant="ghost"
 							size="sm"
 							class="h-8 justify-start px-2 text-xs font-normal"
-							disabled={!card.enabled || isDefault || isFallback}
+							disabled={!card.enabled || isDefault}
 							onclick={() => {
-								onSetFallback(ref);
+								onSetFallback(isFallback ? null : ref);
 								openModelPopover = null;
 							}}
 						>
-							<ZapIcon class="size-3.5" />
-							{isFallback ? 'Current fallback model' : 'Set as fallback model'}
+							<ShieldCheckIcon class="size-3.5" />
+							{isFallback ? 'Clear fallback model' : 'Set as fallback model'}
 						</Button>
 
 						<Button
@@ -557,14 +778,16 @@
 							variant="ghost"
 							size="sm"
 							class="h-8 justify-start px-2 text-xs font-normal"
-							disabled={!card.enabled || isExtractor}
+							disabled={!card.enabled}
 							onclick={() => {
-								onSetExtractor(ref);
+								onSetExtractor(isExtractor ? null : ref);
 								openModelPopover = null;
 							}}
 						>
 							<CheckIcon class="size-3.5 opacity-60" />
-							{isExtractor ? 'Current extractor model' : 'Set as dictionary extractor'}
+							{isExtractor
+								? 'Follow default polish model'
+								: 'Set as dictionary extractor'}
 						</Button>
 
 						<Button

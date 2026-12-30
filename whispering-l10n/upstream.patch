@@ -3966,6 +3966,18 @@ index a8b97f9..2abc935 100644
  				{/each}
  
  				{#if prebuiltFooter}
+diff --git a/apps/whispering/src/lib/components/settings/index.ts b/apps/whispering/src/lib/components/settings/index.ts
+index 6f01c29..d64d445 100644
+--- a/apps/whispering/src/lib/components/settings/index.ts
++++ b/apps/whispering/src/lib/components/settings/index.ts
+@@ -14,6 +14,7 @@ export { default as CompressionBody } from './CompressionBody.svelte';
+ export { default as CompressionSelector } from './selectors/CompressionSelector.svelte';
+ export { default as ManualDeviceSelector } from './selectors/ManualDeviceSelector.svelte';
+ // Selector components
++export { default as PolishModelSelector } from './selectors/PolishModelSelector.svelte';
+ export { default as RecordingModeSelector } from './selectors/RecordingModeSelector.svelte';
+ export { default as TranscriptionSelector } from './selectors/TranscriptionSelector.svelte';
+ export { default as TransformationSelector } from './selectors/TransformationSelector.svelte';
 diff --git a/apps/whispering/src/lib/components/settings/selectors/CompressionSelector.svelte b/apps/whispering/src/lib/components/settings/selectors/CompressionSelector.svelte
 index b39fd12..319aa23 100644
 --- a/apps/whispering/src/lib/components/settings/selectors/CompressionSelector.svelte
@@ -4497,10 +4509,10 @@ index 69f8d14..26409ac 100644
  					<MicIcon class="size-4 text-warning" />
  				{/if}
 diff --git a/apps/whispering/src/lib/components/transformations-editor/Configuration.svelte b/apps/whispering/src/lib/components/transformations-editor/Configuration.svelte
-index 5cc6dc2..41cb5d4 100644
+index 5cc6dc2..3bb063c 100644
 --- a/apps/whispering/src/lib/components/transformations-editor/Configuration.svelte
 +++ b/apps/whispering/src/lib/components/transformations-editor/Configuration.svelte
-@@ -1,55 +1,116 @@
+@@ -1,62 +1,215 @@
  <script lang="ts">
 -	import {
 -		AnthropicApiKeyInput,
@@ -4510,21 +4522,22 @@ index 5cc6dc2..41cb5d4 100644
 -		OpenAiApiKeyInput,
 -		OpenRouterApiKeyInput,
 -	} from '$lib/components/settings';
+-	import * as Accordion from '@epicenter/ui/accordion';
+-	import * as Alert from '@epicenter/ui/alert';
 +	import { onMount } from 'svelte';
 +	import { ProviderModelSelect } from '$lib/components/settings/providers';
- 	import * as Accordion from '@epicenter/ui/accordion';
- 	import * as Alert from '@epicenter/ui/alert';
  	import { Button } from '@epicenter/ui/button';
- 	import * as Card from '@epicenter/ui/card';
+-	import * as Card from '@epicenter/ui/card';
++	import * as Collapsible from '@epicenter/ui/collapsible';
  	import * as Field from '@epicenter/ui/field';
  	import { Input } from '@epicenter/ui/input';
+-	import * as SectionHeader from '@epicenter/ui/section-header';
+-	import * as Select from '@epicenter/ui/select';
+-	import { Separator } from '@epicenter/ui/separator';
 +	import { Link } from '@epicenter/ui/link';
- 	import * as SectionHeader from '@epicenter/ui/section-header';
- 	import * as Select from '@epicenter/ui/select';
- 	import { Separator } from '@epicenter/ui/separator';
  	import { Switch } from '@epicenter/ui/switch';
  	import { Textarea } from '@epicenter/ui/textarea';
- 	import { TRANSFORMATION_STEP_TYPE_OPTIONS } from '$lib/constants/database';
+-	import { TRANSFORMATION_STEP_TYPE_OPTIONS } from '$lib/constants/database';
 -	import {
 -		ANTHROPIC_INFERENCE_MODEL_OPTIONS,
 -		GOOGLE_INFERENCE_MODEL_OPTIONS,
@@ -4540,7 +4553,6 @@ index 5cc6dc2..41cb5d4 100644
  	import { generateDefaultTransformationStep } from '$lib/services/isomorphic/db';
 +	import {
 +		findCardAndModel,
-+		findFirstAvailableModelRef,
 +		formatModelDisplayLabel,
 +		type ModelRef,
 +		resolveEffectiveStepBinding,
@@ -4550,14 +4562,109 @@ index 5cc6dc2..41cb5d4 100644
 +		providers,
 +	} from '$lib/stores/providers.svelte';
 +	import AlertTriangleIcon from '@lucide/svelte/icons/alert-triangle';
++	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
  	import CopyIcon from '@lucide/svelte/icons/copy';
  	import PlusIcon from '@lucide/svelte/icons/plus';
- 	import TrashIcon from '@lucide/svelte/icons/trash';
- 	import { slide } from 'svelte/transition';
+-	import TrashIcon from '@lucide/svelte/icons/trash';
+-	import { slide } from 'svelte/transition';
++	import SparklesIcon from '@lucide/svelte/icons/sparkles';
++	import TrashIcon from '@lucide/svelte/icons/trash-2';
++	import ZapIcon from '@lucide/svelte/icons/zap';
++	import { nanoid } from 'nanoid/non-secure';
++
++	let {
++		transformation = $bindable(),
++		onNavigateAway,
++	}: {
++		transformation: Transformation;
++		onNavigateAway?: (href: string) => void;
++	} = $props();
++
++	let advancedOpen = $state(false);
++
++	onMount(() => {
++		void ensureProvidersMigrated();
++	});
++
++	const primaryPromptIndex = $derived(
++		transformation.steps.findIndex((s) => s.type === 'prompt_transform'),
++	);
++	const primaryPromptStep = $derived(
++		primaryPromptIndex >= 0 ? transformation.steps[primaryPromptIndex]! : null,
++	);
++	const extraStepIndices = $derived(
++		transformation.steps
++			.map((_, idx) => idx)
++			.filter((idx) => idx !== primaryPromptIndex),
++	);
++
++	function inspectPromptStep(step: TransformationStep): {
++		isOverride: boolean;
++		overrideRef: ModelRef | null;
++		label: string | null;
++		warning: string | null;
++	} {
++		const binding = resolveEffectiveStepBinding(step, providers.value);
++		if (binding.modelSource !== 'override') {
++			return {
++				isOverride: false,
++				overrideRef: null,
++				label: null,
++				warning: null,
++			};
++		}
++		if (!binding.providerId || !binding.modelId) {
++			return {
++				isOverride: true,
++				overrideRef: null,
++				label: null,
++				warning: 'No provider model selected for this mode.',
++			};
++		}
++		const ref: ModelRef = {
++			providerId: binding.providerId,
++			modelId: binding.modelId,
++		};
++		const found = findCardAndModel(providers.value.cards, ref);
++		if (!found) {
++			return {
++				isOverride: true,
++				overrideRef: ref,
++				label: ref.modelId,
++				warning:
++					'Assigned provider card was deleted. Select another model or switch to the global default.',
++			};
++		}
++		const modelLabel = found.model
++			? formatModelDisplayLabel(found.model)
++			: ref.modelId;
++		if (!found.card.enabled) {
++			return {
++				isOverride: true,
++				overrideRef: ref,
++				label: `${found.card.name} · ${modelLabel}`,
++				warning: `Provider "${found.card.name}" is currently disabled. Re-enable it or choose another model.`,
++			};
++		}
++		if (!found.model && !step._legacyInference) {
++			return {
++				isOverride: true,
++				overrideRef: ref,
++				label: `${found.card.name} · ${modelLabel}`,
++				warning: `Model "${ref.modelId}" was removed from "${found.card.name}". Select another model or switch to the global default.`,
++			};
++		}
++		return {
++			isOverride: true,
++			overrideRef: ref,
++			label: `${found.card.name} · ${modelLabel}`,
++			warning: null,
++		};
++	}
  
 -	// Derived labels for select triggers
- 	const stepTypeLabel = (type: string) =>
- 		TRANSFORMATION_STEP_TYPE_OPTIONS.find((o) => o.value === type)?.label;
+-	const stepTypeLabel = (type: string) =>
+-		TRANSFORMATION_STEP_TYPE_OPTIONS.find((o) => o.value === type)?.label;
 -	const providerLabel = (provider: string) =>
 -		INFERENCE_PROVIDER_OPTIONS.find((o) => o.value === provider)?.label;
 -	const openaiModelLabel = (model: string) =>
@@ -4568,33 +4675,49 @@ index 5cc6dc2..41cb5d4 100644
 -		ANTHROPIC_INFERENCE_MODEL_OPTIONS.find((o) => o.value === model)?.label;
 -	const googleModelLabel = (model: string) =>
 -		GOOGLE_INFERENCE_MODEL_OPTIONS.find((o) => o.value === model)?.label;
-+
-+	const MODEL_SOURCE_OPTIONS = [
-+		{ value: 'global', label: 'Follow global default model (Recommended)' },
-+		{ value: 'override', label: 'Use a specific provider model' },
-+	] as const;
++	const primaryStepInfo = $derived(
++		primaryPromptStep ? inspectPromptStep(primaryPromptStep) : null,
++	);
  
- 	let { transformation = $bindable() }: { transformation: Transformation } =
- 		$props();
+-	let { transformation = $bindable() }: { transformation: Transformation } =
+-		$props();
++	// Surface broken overrides on chained Step 2+ prompts too so nothing fails silently
++	const chainedIssue = $derived.by(() => {
++		for (const idx of extraStepIndices) {
++			const step = transformation.steps[idx];
++			if (!step || step.type !== 'prompt_transform') continue;
++			const info = inspectPromptStep(step);
++			if (info.warning) {
++				return { stepIdx: idx, ...info };
++			}
++		}
++		return null;
++	});
  
-+	onMount(() => {
-+		void ensureProvidersMigrated();
-+	});
+-	function addStep() {
++	const hasAdvancedOverrides = $derived(
++		Boolean(
++			primaryStepInfo?.isOverride ||
++				extraStepIndices.length > 0 ||
++				(primaryPromptStep &&
++					primaryPromptStep['prompt_transform.userPromptTemplate'].trim() !==
++						'' &&
++					primaryPromptStep['prompt_transform.userPromptTemplate'].trim() !==
++						'{{input}}'),
++		),
++	);
 +
-+	const globalDefaultSummary = $derived.by(() => {
-+		const ref = providers.value.activePolishModel;
-+		if (!ref) return null;
-+		const found = findCardAndModel(providers.value.cards, ref);
-+		if (!found) return null;
-+		return {
-+			cardName: found.card.name,
-+			modelLabel: found.model
-+				? formatModelDisplayLabel(found.model)
-+				: ref.modelId,
-+			enabled: found.card.enabled,
-+		};
-+	});
-+
++	function updateStep(
++		index: number,
++		updater: (step: TransformationStep) => TransformationStep,
++	) {
+ 		transformation = {
+ 			...transformation,
+-			steps: [...transformation.steps, generateDefaultTransformationStep()],
++			steps: transformation.steps.map((s, i) => (i === index ? updater(s) : s)),
+ 		};
+ 	}
+ 
 +	function updateStepModelBinding(
 +		index: number,
 +		next: {
@@ -4603,137 +4726,658 @@ index 5cc6dc2..41cb5d4 100644
 +			modelId: string;
 +		},
 +	) {
++		updateStep(index, (s) => {
++			const { _legacyInference: _dropped, ...rest } = s;
++			return {
++				...rest,
++				version: 3,
++				'prompt_transform.modelSource': next.modelSource,
++				'prompt_transform.providerId': next.providerId,
++				'prompt_transform.modelId': next.modelId,
++			};
++		});
++	}
++
++	function addPromptStep() {
++		const step: TransformationStep = {
++			...generateDefaultTransformationStep(),
++			type: 'prompt_transform',
++			'prompt_transform.userPromptTemplate': '{{input}}',
++		};
++		// When adding the very first AI prompt to a find-and-replace-only mode, place it
++		// before existing post-cleanup rules; chained prompts append at the end.
 +		transformation = {
 +			...transformation,
-+			steps: transformation.steps.map((s, i) => {
-+				if (i !== index) return s;
-+				const { _legacyInference: _dropped, ...rest } = s;
-+				return {
-+					...rest,
-+					version: 3,
-+					'prompt_transform.modelSource': next.modelSource,
-+					'prompt_transform.providerId': next.providerId,
-+					'prompt_transform.modelId': next.modelId,
-+				};
-+			}),
++			steps:
++				primaryPromptIndex < 0
++					? [step, ...transformation.steps]
++					: [...transformation.steps, step],
 +		};
 +	}
 +
-+	function getStepOverrideWarning(step: TransformationStep): string | null {
-+		const binding = resolveEffectiveStepBinding(step, providers.value);
-+		if (binding.modelSource !== 'override') return null;
-+		if (!binding.providerId || !binding.modelId) {
-+			return 'No provider model selected for this step.';
-+		}
-+		const found = findCardAndModel(providers.value.cards, {
-+			providerId: binding.providerId,
-+			modelId: binding.modelId,
-+		});
-+		if (!found) {
-+			return 'Assigned provider card was deleted. Select another model or switch to the global default.';
-+		}
-+		if (!found.card.enabled) {
-+			return `Provider "${found.card.name}" is currently disabled. Re-enable it or choose another model.`;
-+		}
-+		if (!found.model && !step._legacyInference) {
-+			return `Model "${binding.modelId}" was removed from "${found.card.name}". Select another model or switch to the global default.`;
-+		}
-+		return null;
++	function addFindReplaceStep() {
++		const step: TransformationStep = {
++			...generateDefaultTransformationStep(),
++			type: 'find_replace',
++		};
++		transformation = {
++			...transformation,
++			steps: [...transformation.steps, step],
++		};
++		advancedOpen = true;
 +	}
 +
- 	function addStep() {
+ 	function removeStep(index: number) {
  		transformation = {
  			...transformation,
-@@ -142,7 +203,21 @@
- 		{/if}
+@@ -71,675 +224,508 @@
+ 			...transformation,
+ 			steps: [
+ 				...transformation.steps.slice(0, index + 1),
+-				{ ...stepToDuplicate, id: crypto.randomUUID() },
++				{ ...stepToDuplicate, id: nanoid() },
+ 				...transformation.steps.slice(index + 1),
+ 			],
+ 		};
+ 	}
+ </script>
  
- 		<div class="space-y-4">
+-<div class="flex flex-col gap-6 overflow-y-auto h-full px-2">
+-	<SectionHeader.Root>
+-		<SectionHeader.Title>Configuration</SectionHeader.Title>
+-		<SectionHeader.Description>
+-			Configure the title, description, and steps for how your transformation
+-			will process your text
+-		</SectionHeader.Description>
+-	</SectionHeader.Root>
++<!-- Scheme E4 (OpenLess Pure Minimal): Document-style Title/Desc + Hero Prompt + Collapsed Advanced -->
++<div class="flex flex-col gap-5">
++	<!-- Calm Borderless Title & One-Line Description -->
++	<div class="space-y-1">
++		<input
++			id="title"
++			type="text"
++			value={transformation.title}
++			oninput={(e) => {
++				transformation = {
++					...transformation,
++					title: e.currentTarget.value,
++				};
++			}}
++			placeholder="Mode name, e.g. Coding & AI Chat"
++			aria-label="Title"
++			class="w-full border-0 border-b border-transparent bg-transparent px-0 py-1 text-lg font-bold tracking-tight text-foreground outline-none transition-colors placeholder:font-normal placeholder:text-muted-foreground/60 focus:border-[var(--voice-accent)]"
++		/>
++		<input
++			id="description"
++			type="text"
++			value={transformation.description}
++			oninput={(e) => {
++				transformation = {
++					...transformation,
++					description: e.currentTarget.value,
++				};
++			}}
++			placeholder="Short description of when to use this polish mode..."
++			aria-label="Description"
++			class="w-full border-0 border-b border-transparent bg-transparent px-0 py-1 text-xs text-muted-foreground outline-none transition-colors placeholder:text-muted-foreground/55 focus:border-[var(--voice-accent)]"
++		/>
++	</div>
+ 
+-	<Separator />
++	<!-- Conditional Override / Warning Banner: Completely hidden when following global (zero visual noise) -->
++	{#if primaryPromptStep && primaryStepInfo?.isOverride}
++		<div
++			class={primaryStepInfo.warning
++				? 'flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/30 bg-destructive/8 px-3 py-2 text-xs text-destructive'
++				: 'flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/35 bg-warning/10 px-3 py-2 text-xs text-[var(--voice-warning-ink)]'}
++		>
++			<div class="flex min-w-0 items-center gap-1.5 font-medium">
++				{#if primaryStepInfo.warning}
++					<AlertTriangleIcon class="size-3.5 shrink-0" />
++					<span class="truncate">{primaryStepInfo.warning}</span>
++				{:else if primaryStepInfo.label}
++					<ZapIcon class="size-3.5 shrink-0" />
++					<span>Custom model:</span>
++					<span data-no-translate class="truncate font-mono">
++						{primaryStepInfo.label}
++					</span>
++				{/if}
++			</div>
++			<Button
++				type="button"
++				size="sm"
++				variant="ghost"
++				class="h-6 shrink-0 rounded-md px-2 text-[11.5px] text-foreground hover:bg-background/60"
++				onclick={() =>
++					updateStepModelBinding(primaryPromptIndex, {
++						modelSource: 'global',
++						providerId: '',
++						modelId: '',
++					})}
++			>
++				Follow global default
++			</Button>
++		</div>
++	{:else if chainedIssue}
++		<div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/30 bg-destructive/8 px-3 py-2 text-xs text-destructive">
++			<div class="flex min-w-0 items-center gap-1.5 font-medium">
++				<AlertTriangleIcon class="size-3.5 shrink-0" />
++				<span class="truncate">{chainedIssue.warning}</span>
++			</div>
++			<Button
++				type="button"
++				size="sm"
++				variant="ghost"
++				class="h-6 shrink-0 rounded-md px-2 text-[11.5px] text-foreground hover:bg-background/60"
++				onclick={() =>
++					updateStepModelBinding(chainedIssue.stepIdx, {
++						modelSource: 'global',
++						providerId: '',
++						modelId: '',
++					})}
++			>
++				Follow global default
++			</Button>
++		</div>
++	{/if}
++
++	<!-- Primary Prompt Canvas (Hero) -->
++	{#if primaryPromptStep}
++		{@const promptText =
++			primaryPromptStep['prompt_transform.systemPromptTemplate']}
++		<div class="space-y-2">
++			<div class="flex flex-wrap items-center justify-between gap-2 text-xs">
++				<label
++					for={`prompt_transform.systemPromptTemplate-${primaryPromptIndex}`}
++					class="font-semibold text-foreground"
++				>
++					Prompt instructions
++				</label>
++				<span class="text-[11px] text-muted-foreground">
++					<span>Dictionary &amp; screen terms auto-injected</span>
++					<span data-no-translate class="mx-1 opacity-45">·</span>
++					<span class="font-mono tabular-nums">
++						{promptText.length} chars
++					</span>
++				</span>
++			</div>
+ 
+-	<section class="space-y-4">
+-		<Field.Field>
+-			<Field.Label for="title">Title</Field.Label>
+-			<Input
+-				id="title"
+-				value={transformation.title}
+-				oninput={(e) => {
+-					transformation = {
+-						...transformation,
+-						title: e.currentTarget.value,
+-					};
+-				}}
+-				placeholder="e.g., Format Meeting Notes"
+-			/>
+-			<Field.Description>
+-				A clear, concise name that describes what this transformation does
+-			</Field.Description>
+-		</Field.Field>
+-		<Field.Field>
+-			<Field.Label for="description">Description</Field.Label>
+ 			<Textarea
+-				id="description"
+-				value={transformation.description}
++				data-primary-prompt
++				id={`prompt_transform.systemPromptTemplate-${primaryPromptIndex}`}
++				value={promptText}
+ 				oninput={(e) => {
+-					transformation = {
+-						...transformation,
+-						description: e.currentTarget.value,
+-					};
++					const val = e.currentTarget.value;
++					updateStep(primaryPromptIndex, (s) => ({
++						...s,
++						'prompt_transform.systemPromptTemplate': val,
++					}));
+ 				}}
+-				placeholder="e.g., Converts meeting transcripts into bullet points and highlights action items"
++				placeholder="Tell the AI how to polish dictated speech (e.g. remove filler words, keep technical terms, organize long ideas into concise points)..."
++				class="min-h-[250px] resize-y rounded-xl border-input bg-background/80 p-3.5 text-[13px] leading-relaxed"
+ 			/>
+-			<Field.Description>
+-				Describe what this transformation does, its purpose, and how it will be
+-				used
+-			</Field.Description>
+-		</Field.Field>
+-	</section>
+-
+-	<Separator />
+-
+-	<section class="space-y-6">
+-		<h3 class="font-medium">Processing Steps</h3>
+-		{#if transformation.steps.length === 0}
+-			<Alert.Root variant="warning">
+-				<Alert.Title>Add your first processing step</Alert.Title>
+-				<Alert.Description>
+-					Each step will process your transcribed text in sequence. Start by
+-					adding a step below to define how your text should be transformed.
+-				</Alert.Description>
+-			</Alert.Root>
+-		{/if}
++		</div>
++	{:else}
++		<div class="flex flex-col items-center justify-center gap-2.5 rounded-xl border border-dashed border-border bg-card/50 px-5 py-8 text-center">
++			<SparklesIcon class="size-5 text-muted-foreground" />
++			<p class="text-xs text-muted-foreground">
++				This mode has no AI prompt step yet.
++			</p>
++			<div class="flex flex-wrap items-center gap-2">
++				<Button
++					type="button"
++					size="sm"
++					class="h-8 rounded-lg text-xs"
++					onclick={addPromptStep}
++				>
++					<PlusIcon class="size-3.5" />
++					Add AI prompt step
++				</Button>
++				<Button
++					type="button"
++					size="sm"
++					variant="outline"
++					class="h-8 rounded-lg text-xs"
++					onclick={addFindReplaceStep}
++				>
++					Add find &amp; replace step
++				</Button>
++			</div>
++		</div>
++	{/if}
+ 
+-		<div class="space-y-4">
 -			{#each transformation.steps as step, index (index)}
-+			{#each transformation.steps as step, index (step.id)}
-+				{@const effectiveBinding = resolveEffectiveStepBinding(
-+					step,
-+					providers.value,
-+				)}
-+				{@const overrideWarning = getStepOverrideWarning(step)}
-+				{@const overrideRef =
-+					effectiveBinding.modelSource === 'override' &&
-+					effectiveBinding.providerId &&
-+					effectiveBinding.modelId
-+						? ({
-+								providerId: effectiveBinding.providerId,
-+								modelId: effectiveBinding.modelId,
-+							} satisfies ModelRef)
-+						: null}
- 				<div
- 					class="bg-card text-card-foreground flex flex-col gap-6 rounded-xl border py-6 shadow-sm"
- 					transition:slide
-@@ -169,7 +244,7 @@
- 										}
+-				<div
+-					class="bg-card text-card-foreground flex flex-col gap-6 rounded-xl border py-6 shadow-sm"
+-					transition:slide
++	<!-- Collapsed Advanced Options: Model Override, User Prompt, Extra Steps -->
++	<Collapsible.Root bind:open={advancedOpen}>
++		<Collapsible.Trigger>
++			{#snippet child({ props })}
++				<button
++					{...props}
++					type="button"
++					class="flex w-full items-center justify-between gap-2 rounded-xl border border-transparent px-1 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+ 				>
+-					<Card.Header class="space-y-4">
+-						<div class="flex items-center justify-between">
+-							<div class="flex items-center gap-3">
+-								<Card.Title class="text-xl">
+-									Step {index + 1}:
+-								</Card.Title>
+-								<Select.Root
+-									type="single"
+-									bind:value={
+-										() => step.type,
+-										(value) => {
+-											if (value) {
+-												transformation = {
+-													...transformation,
+-													steps: transformation.steps.map((s, i) =>
+-														i === index ? { ...s, type: value } : s,
+-													),
+-												};
+-											}
+-										}
++					<span class="inline-flex items-center gap-2">
++						<span>Advanced options (Custom model · User prompt · Extra steps)</span>
++						{#if hasAdvancedOverrides}
++							<span
++								aria-hidden="true"
++								class="size-1.5 rounded-full bg-warning"
++							></span>
++						{/if}
++					</span>
++					<ChevronDownIcon
++						class={advancedOpen
++							? 'size-3.5 rotate-180 transition-transform'
++							: 'size-3.5 transition-transform'}
++					/>
++				</button>
++			{/snippet}
++		</Collapsible.Trigger>
++
++		<Collapsible.Content class="mt-2 space-y-4 rounded-xl border border-border bg-[var(--voice-surface-low)]/65 p-4">
++			<!-- 1. Optional Per-Mode Model Override -->
++			{#if primaryPromptStep}
++				<div class="space-y-1.5">
++					<div class="flex flex-wrap items-center justify-between gap-3">
++						<div class="min-w-0">
++							<label
++								for="mode-model-override"
++								class="block text-xs font-semibold text-foreground"
++							>
++								Override model
++							</label>
++							<p class="text-[11px] text-muted-foreground">
++								Defaults to the #1 global primary model. Global fallback still applies on error.
++							</p>
++						</div>
++						<div class="w-full sm:w-64">
++							<ProviderModelSelect
++								id="mode-model-override"
++								cards={providers.value.cards}
++								value={primaryStepInfo?.overrideRef ?? null}
++								allowNull
++								nullLabel={primaryStepInfo?.isOverride &&
++								!primaryStepInfo.overrideRef
++									? 'Model not selected'
++									: 'Follow global default (Recommended)'}
++								onchange={(ref) => {
++									if (!ref) {
++										updateStepModelBinding(primaryPromptIndex, {
++											modelSource: 'global',
++											providerId: '',
++											modelId: '',
++										});
++									} else {
++										updateStepModelBinding(primaryPromptIndex, {
++											modelSource: 'override',
++											providerId: ref.providerId,
++											modelId: ref.modelId,
++										});
  									}
- 								>
+-								>
 -									<Select.Trigger id="step-type" class="h-8">
-+									<Select.Trigger id={`step-type-${index}`} class="h-8">
- 										{stepTypeLabel(step.type) ?? 'Select a step type'}
- 									</Select.Trigger>
- 									<Select.Content>
-@@ -205,6 +280,7 @@
- 								{index === 0
- 									? `Use '{{input}}' to refer to the original text`
- 									: `Use '{{input}}' to refer to the text from step ${index}`}
-+								<span>{`Use '{{hotwords}}' to place the personal dictionary.`}</span>
- 							</Card.Description>
+-										{stepTypeLabel(step.type) ?? 'Select a step type'}
+-									</Select.Trigger>
+-									<Select.Content>
+-										{#each TRANSFORMATION_STEP_TYPE_OPTIONS as item}
+-											<Select.Item value={item.value} label={item.label} />
+-										{/each}
+-									</Select.Content>
+-								</Select.Root>
+-							</div>
+-							<div class="flex items-center gap-2">
+-								<Button
+-									tooltip="Duplicate step"
+-									variant="ghost"
+-									size="icon"
+-									class="size-8"
+-									onclick={() => duplicateStep(index)}
+-								>
+-									<CopyIcon class="size-4" />
+-								</Button>
+-								<Button
+-									tooltip="Delete step"
+-									variant="ghost"
+-									size="icon"
+-									class="size-8"
+-									onclick={() => removeStep(index)}
+-								>
+-									<TrashIcon class="size-4" />
+-								</Button>
+-							</div>
++								}}
++								class="h-8 w-full bg-background text-xs"
++							/>
+ 						</div>
+-						{#if step.type === 'prompt_transform'}
+-							<Card.Description>
+-								{index === 0
+-									? `Use '{{input}}' to refer to the original text`
+-									: `Use '{{input}}' to refer to the text from step ${index}`}
+-							</Card.Description>
++					</div>
++					<div class="flex items-center justify-between gap-2">
++						<button
++							type="button"
++							onclick={() => removeStep(primaryPromptIndex)}
++							class="text-[11px] text-muted-foreground underline-offset-4 hover:text-destructive hover:underline"
++						>
++							Remove AI prompt step
++						</button>
++						{#if onNavigateAway}
++							<button
++								type="button"
++								onclick={() => onNavigateAway('/settings/api-keys')}
++								class="text-[11px] text-muted-foreground underline underline-offset-4 hover:text-foreground"
++							>
++								Manage API priority &amp; fallback
++							</button>
++						{:else}
++							<Link
++								href="/settings/api-keys"
++								class="text-[11px] text-muted-foreground underline-offset-4 hover:text-foreground"
++							>
++								Manage API priority &amp; fallback
++							</Link>
  						{/if}
- 					</Card.Header>
-@@ -213,11 +289,11 @@
- 							<div class="space-y-6">
- 								<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
- 									<Field.Field>
+-					</Card.Header>
+-					<Card.Content>
+-						{#if step.type === 'find_replace'}
+-							<div class="space-y-6">
+-								<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+-									<Field.Field>
 -										<Field.Label for="find_replace.findText"
-+										<Field.Label for={`find_replace.findText-${index}`}
- 											>Find Text</Field.Label
+-											>Find Text</Field.Label
++					</div>
++				</div>
++
++				<!-- 2. User Prompt Template -->
++				<div class="space-y-1.5 border-t border-border/70 pt-3.5">
++					<div class="flex items-center justify-between gap-2">
++						<label
++							for={`prompt_transform.userPromptTemplate-${primaryPromptIndex}`}
++							class="text-xs font-semibold text-foreground"
++						>
++							User Prompt Template
++						</label>
++						<span class="text-[11px] text-muted-foreground">
++							Use {'{{input}}'} and optional {'{{hotwords}}'}
++						</span>
++					</div>
++					<Input
++						id={`prompt_transform.userPromptTemplate-${primaryPromptIndex}`}
++						value={primaryPromptStep['prompt_transform.userPromptTemplate']}
++						oninput={(e) => {
++							const val = e.currentTarget.value;
++							updateStep(primaryPromptIndex, (s) => ({
++								...s,
++								'prompt_transform.userPromptTemplate': val,
++							}));
++						}}
++						placeholder={'{{input}}'}
++						class="h-8 bg-background font-mono text-xs"
++					/>
++					{#if primaryPromptStep['prompt_transform.userPromptTemplate'] && !primaryPromptStep['prompt_transform.userPromptTemplate'].includes('{{input}}')}
++						<p class="text-[11px] font-medium text-[var(--voice-warning-ink)]">
++							Remember to include {'{{input}}'} in your prompt - this is where your text will be inserted!
++						</p>
++					{/if}
++				</div>
++			{/if}
++
++			<!-- 3. Additional Steps (Find & Replace / Chained Prompts) -->
++			<div class={primaryPromptStep ? 'space-y-3 border-t border-border/70 pt-3.5' : 'space-y-3'}>
++				<div class="flex flex-wrap items-center justify-between gap-2">
++					<span class="text-xs font-semibold text-foreground">
++						Additional steps
++					</span>
++					<div class="flex items-center gap-1.5">
++						<Button
++							type="button"
++							size="sm"
++							variant="outline"
++							class="h-7 rounded-lg px-2 text-[11.5px]"
++							onclick={addFindReplaceStep}
++						>
++							<PlusIcon class="size-3" />
++							Find &amp; replace
++						</Button>
++						<Button
++							type="button"
++							size="sm"
++							variant="outline"
++							class="h-7 rounded-lg px-2 text-[11.5px]"
++							onclick={addPromptStep}
++						>
++							<PlusIcon class="size-3" />
++							Chained prompt
++						</Button>
++					</div>
++				</div>
++
++				{#if extraStepIndices.length > 0}
++					<div class="space-y-2.5">
++						{#each extraStepIndices as stepIdx (transformation.steps[stepIdx]!.id)}
++							{@const step = transformation.steps[stepIdx]!}
++							{@const extraInfo =
++								step.type === 'prompt_transform'
++									? inspectPromptStep(step)
++									: null}
++							<div class="space-y-2.5 rounded-lg border border-border bg-card p-3">
++								<div class="flex items-center justify-between gap-2">
++									<div class="flex items-center gap-1.5">
++										<span class="text-xs font-semibold text-foreground">
++											Step {stepIdx + 1}: {step.type === 'find_replace'
++												? 'Find & Replace'
++												: 'Prompt Transform'}
++										</span>
++										{#if primaryPromptIndex >= 0 && stepIdx < primaryPromptIndex}
++											<span class="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
++												Before prompt
++											</span>
++										{/if}
++									</div>
++									<div class="flex items-center gap-1">
++										<Button
++											type="button"
++											tooltip="Duplicate step"
++											aria-label="Duplicate step"
++											variant="ghost"
++											size="icon-sm"
++											class="size-6"
++											onclick={() => duplicateStep(stepIdx)}
++										>
++											<CopyIcon class="size-3.5" />
++										</Button>
++										<Button
++											type="button"
++											tooltip="Delete step"
++											aria-label="Delete step"
++											variant="ghost"
++											size="icon-sm"
++											class="size-6 text-muted-foreground hover:text-destructive"
++											onclick={() => removeStep(stepIdx)}
  										>
++											<TrashIcon class="size-3.5" />
++										</Button>
++									</div>
++								</div>
++
++								{#if step.type === 'find_replace'}
++									<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
  										<Input
 -											id="find_replace.findText"
-+											id={`find_replace.findText-${index}`}
++											aria-label="Find Text"
  											value={step['find_replace.findText']}
  											oninput={(e) => {
- 												transformation = {
-@@ -237,11 +313,11 @@
+-												transformation = {
+-													...transformation,
+-													steps: transformation.steps.map((s, i) =>
+-														i === index
+-															? {
+-																	...s,
+-																	'find_replace.findText':
+-																		e.currentTarget.value,
+-																}
+-															: s,
+-													),
+-												};
++												const val = e.currentTarget.value;
++												updateStep(stepIdx, (s) => ({
++													...s,
++													'find_replace.findText': val,
++												}));
+ 											}}
+-											placeholder="Text or pattern to search for in the transcript"
++											placeholder="Find text or pattern"
++											class="h-8 bg-background text-xs"
  										/>
- 									</Field.Field>
- 									<Field.Field>
+-									</Field.Field>
+-									<Field.Field>
 -										<Field.Label for="find_replace.replaceText"
-+										<Field.Label for={`find_replace.replaceText-${index}`}
- 											>Replace Text</Field.Label
- 										>
+-											>Replace Text</Field.Label
+-										>
  										<Input
 -											id="find_replace.replaceText"
-+											id={`find_replace.replaceText-${index}`}
++											aria-label="Replace Text"
  											value={step['find_replace.replaceText']}
  											oninput={(e) => {
- 												transformation = {
-@@ -269,7 +345,7 @@
- 										<Accordion.Content>
- 											<Field.Field orientation="horizontal">
- 												<Switch
+-												transformation = {
+-													...transformation,
+-													steps: transformation.steps.map((s, i) =>
+-														i === index
+-															? {
+-																	...s,
+-																	'find_replace.replaceText':
+-																		e.currentTarget.value,
+-																}
+-															: s,
+-													),
+-												};
++												const val = e.currentTarget.value;
++												updateStep(stepIdx, (s) => ({
++													...s,
++													'find_replace.replaceText': val,
++												}));
+ 											}}
+-											placeholder="Text to use as the replacement"
++											placeholder="Replacement text"
++											class="h-8 bg-background text-xs"
+ 										/>
+-									</Field.Field>
+-								</div>
+-								<Accordion.Root type="single" class="w-full">
+-									<Accordion.Item class="border-none" value="advanced">
+-										<Accordion.Trigger class="text-sm">
+-											Advanced Options
+-										</Accordion.Trigger>
+-										<Accordion.Content>
+-											<Field.Field orientation="horizontal">
+-												<Switch
 -													id="find_replace.useRegex"
-+													id={`find_replace.useRegex-${index}`}
- 													checked={step['find_replace.useRegex']}
- 													onCheckedChange={(v) => {
- 														transformation = {
-@@ -286,7 +362,7 @@
- 													}}
- 												/>
- 												<Field.Content>
+-													checked={step['find_replace.useRegex']}
+-													onCheckedChange={(v) => {
+-														transformation = {
+-															...transformation,
+-															steps: transformation.steps.map((s, i) =>
+-																i === index
+-																	? {
+-																			...s,
+-																			'find_replace.useRegex': v,
+-																		}
+-																	: s,
+-															),
+-														};
+-													}}
+-												/>
+-												<Field.Content>
 -													<Field.Label for="find_replace.useRegex"
-+													<Field.Label for={`find_replace.useRegex-${index}`}
- 														>Use Regex</Field.Label
- 													>
- 													<Field.Description>
-@@ -301,357 +377,133 @@
- 							</div>
- 						{:else if step.type === 'prompt_transform'}
- 							<div class="space-y-6">
+-														>Use Regex</Field.Label
+-													>
+-													<Field.Description>
+-														Enable advanced pattern matching using regular
+-														expressions (for power users)
+-													</Field.Description>
+-												</Field.Content>
+-											</Field.Field>
+-										</Accordion.Content>
+-									</Accordion.Item>
+-								</Accordion.Root>
+-							</div>
+-						{:else if step.type === 'prompt_transform'}
+-							<div class="space-y-6">
 -								<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
 -									<Field.Field>
 -										<Field.Label for="prompt_transform.inference.provider"
@@ -4760,7 +5404,22 @@ index 5cc6dc2..41cb5d4 100644
 -													}
 -												}
 -											}
--										>
++									</div>
++									<Field.Field orientation="horizontal" class="items-center gap-2">
++										<Switch
++											id={`find_replace.useRegex-${stepIdx}`}
++											checked={step['find_replace.useRegex']}
++											onCheckedChange={(v) => {
++												updateStep(stepIdx, (s) => ({
++													...s,
++													'find_replace.useRegex': v,
++												}));
++											}}
++										/>
++										<Field.Label
++											for={`find_replace.useRegex-${stepIdx}`}
++											class="text-xs font-normal text-muted-foreground"
+ 										>
 -											<Select.Trigger
 -												id="prompt_transform.inference.provider"
 -												class="w-full"
@@ -4775,7 +5434,9 @@ index 5cc6dc2..41cb5d4 100644
 -												{/each}
 -											</Select.Content>
 -										</Select.Root>
--									</Field.Field>
++											Use Regex
++										</Field.Label>
+ 									</Field.Field>
 -
 -									{#if step['prompt_transform.inference.provider'] === 'OpenAI'}
 -										<Field.Field>
@@ -4913,7 +5574,21 @@ index 5cc6dc2..41cb5d4 100644
 -												<Select.Trigger
 -													id="prompt_transform.inference.provider.Anthropic.model"
 -													class="w-full"
--												>
++								{:else}
++									<div class="space-y-2">
++										{#if extraInfo?.warning}
++											<div class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/30 bg-destructive/8 px-2.5 py-1.5 text-[11px] text-destructive">
++												<span class="truncate">{extraInfo.warning}</span>
++												<button
++													type="button"
++													onclick={() =>
++														updateStepModelBinding(stepIdx, {
++															modelSource: 'global',
++															providerId: '',
++															modelId: '',
++														})}
++													class="shrink-0 font-medium text-foreground underline underline-offset-2"
+ 												>
 -													{anthropicModelLabel(
 -														step[
 -															'prompt_transform.inference.provider.Anthropic.model'
@@ -4931,19 +5606,13 @@ index 5cc6dc2..41cb5d4 100644
 -											</Select.Root>
 -										</Field.Field>
 -									{:else if step['prompt_transform.inference.provider'] === 'Google'}
-+								<!-- Clean Model Binding (Global Default or Saved Provider Card Model) -->
-+								<div class="space-y-3 rounded-lg border border-border/70 bg-muted/20 p-4">
-+									<div class="grid grid-cols-1 gap-4 md:grid-cols-2">
- 										<Field.Field>
+-										<Field.Field>
 -											<Field.Label
 -												for="prompt_transform.inference.provider.Google.model"
 -												>Model</Field.Label
 -											>
-+											<Field.Label for={`model-source-${index}`}>
-+												Model Selection
-+											</Field.Label>
- 											<Select.Root
- 												type="single"
+-											<Select.Root
+-												type="single"
 -												bind:value={
 -													() =>
 -														step[
@@ -4964,53 +5633,29 @@ index 5cc6dc2..41cb5d4 100644
 -																),
 -															};
 -														}
-+												value={effectiveBinding.modelSource}
-+												onValueChange={(value) => {
-+													if (value === 'global') {
-+														updateStepModelBinding(index, {
-+															modelSource: 'global',
-+															providerId: '',
-+															modelId: '',
-+														});
-+													} else if (value === 'override') {
-+														const seed =
-+															providers.value.activePolishModel ??
-+															findFirstAvailableModelRef(providers.value.cards);
-+														updateStepModelBinding(index, {
-+															modelSource: 'override',
-+															providerId: seed?.providerId ?? '',
-+															modelId: seed?.modelId ?? '',
-+														});
- 													}
+-													}
 -												}
-+												}}
- 											>
- 												<Select.Trigger
+-											>
+-												<Select.Trigger
 -													id="prompt_transform.inference.provider.Google.model"
-+													id={`model-source-${index}`}
- 													class="w-full"
- 												>
+-													class="w-full"
+-												>
 -													{googleModelLabel(
 -														step[
 -															'prompt_transform.inference.provider.Google.model'
 -														],
 -													) ?? 'Select a model'}
-+													{MODEL_SOURCE_OPTIONS.find(
-+														(o) => o.value === effectiveBinding.modelSource,
-+													)?.label}
- 												</Select.Trigger>
- 												<Select.Content>
+-												</Select.Trigger>
+-												<Select.Content>
 -													{#each GOOGLE_INFERENCE_MODEL_OPTIONS as item}
 -														<Select.Item
 -															value={item.value}
 -															label={item.label}
 -														/>
-+													{#each MODEL_SOURCE_OPTIONS as opt (opt.value)}
-+														<Select.Item value={opt.value} label={opt.label} />
- 													{/each}
- 												</Select.Content>
- 											</Select.Root>
- 										</Field.Field>
+-													{/each}
+-												</Select.Content>
+-											</Select.Root>
+-										</Field.Field>
 -									{:else if step['prompt_transform.inference.provider'] === 'OpenRouter'}
 -										<Field.Field>
 -											<Field.Label
@@ -5072,9 +5717,7 @@ index 5cc6dc2..41cb5d4 100644
 -													this step needs a different local model server.
 -												</Field.Description>
 -											</Field.Field>
-+
-+										{#if effectiveBinding.modelSource === 'override'}
- 											<Field.Field>
+-											<Field.Field>
 -												<Field.Label
 -													for="prompt_transform.inference.provider.Custom.model"
 -													>Model</Field.Label
@@ -5097,117 +5740,94 @@ index 5cc6dc2..41cb5d4 100644
 -																	: s,
 -															),
 -														};
-+												<Field.Label for={`model-override-${index}`}>
-+													Provider &amp; Model
-+												</Field.Label>
-+												<ProviderModelSelect
-+													id={`model-override-${index}`}
-+													cards={providers.value.cards}
-+													value={overrideRef}
-+													onchange={(ref) => {
-+														updateStepModelBinding(index, {
-+															modelSource: 'override',
-+															providerId: ref?.providerId ?? '',
-+															modelId: ref?.modelId ?? '',
-+														});
- 													}}
+-													}}
 -													placeholder="llama3.2"
-+													placeholder="Choose a saved provider model"
- 												/>
+-												/>
 -												<Field.Description>
 -													Enter the exact model name as it appears in your local
 -													service (e.g., run <code class="bg-muted px-1 rounded"
 -														>ollama list</code
 -													>).
 -												</Field.Description>
- 											</Field.Field>
-+										{:else}
-+											<div class="flex flex-col justify-center gap-1 rounded-md border border-border/60 bg-background px-3 py-2 text-xs">
-+												<span class="text-muted-foreground">
-+													Current global default
-+												</span>
-+												{#if globalDefaultSummary}
-+													<span
-+														data-no-translate
-+														class={globalDefaultSummary.enabled
-+															? 'truncate font-mono font-medium text-foreground'
-+															: 'truncate font-mono font-medium text-warning'}
-+													>
-+														{globalDefaultSummary.cardName} / {globalDefaultSummary.modelLabel}
-+													</span>
-+												{:else}
-+													<span class="text-warning">
-+														No default model configured yet
-+													</span>
-+												{/if}
+-											</Field.Field>
+-										</div>
+-									{/if}
+-								</div>
+-
+-								<Field.Field>
+-									<Field.Label for="prompt_transform.systemPromptTemplate"
+-										>System Prompt Template</Field.Label
+-									>
+-									<Textarea
+-										id="prompt_transform.systemPromptTemplate"
+-										value={step['prompt_transform.systemPromptTemplate']}
+-										oninput={(e) => {
+-											transformation = {
+-												...transformation,
+-												steps: transformation.steps.map((s, i) =>
+-													i === index
++													Follow global default
++												</button>
 +											</div>
 +										{/if}
-+									</div>
-+
-+									{#if overrideWarning}
-+										<div class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning/30 bg-warning/5 px-3 py-2 text-xs text-warning">
-+											<span class="inline-flex items-center gap-1.5">
-+												<AlertTriangleIcon class="size-3.5 shrink-0" />
-+												{overrideWarning}
-+											</span>
-+											<Button
-+												type="button"
-+												size="sm"
-+												variant="outline"
-+												class="h-7 px-2 text-xs"
-+												onclick={() =>
-+													updateStepModelBinding(index, {
-+														modelSource: 'global',
-+														providerId: '',
-+														modelId: '',
-+													})}
-+											>
-+												Follow global default
-+											</Button>
- 										</div>
- 									{/if}
-+
-+									<div class="flex items-center justify-between text-xs text-muted-foreground">
-+										<span>
-+											API keys and endpoints are managed centrally on your provider cards.
-+										</span>
-+										<Link href="/settings/api-keys" class="shrink-0">
-+											Manage API &amp; Models
-+										</Link>
-+									</div>
- 								</div>
- 
- 								<Field.Field>
--									<Field.Label for="prompt_transform.systemPromptTemplate"
-+									<Field.Label
-+										for={`prompt_transform.systemPromptTemplate-${index}`}
- 										>System Prompt Template</Field.Label
- 									>
- 									<Textarea
--										id="prompt_transform.systemPromptTemplate"
-+										id={`prompt_transform.systemPromptTemplate-${index}`}
- 										value={step['prompt_transform.systemPromptTemplate']}
- 										oninput={(e) => {
- 											transformation = {
-@@ -671,11 +523,12 @@
- 									/>
- 								</Field.Field>
- 								<Field.Field>
++										<ProviderModelSelect
++											cards={providers.value.cards}
++											value={extraInfo?.overrideRef ?? null}
++											allowNull
++											nullLabel={extraInfo?.isOverride && !extraInfo.overrideRef
++												? 'Model not selected'
++												: 'Follow global default (Recommended)'}
++											onchange={(ref) => {
++												updateStepModelBinding(
++													stepIdx,
++													ref
+ 														? {
+-																...s,
+-																'prompt_transform.systemPromptTemplate':
+-																	e.currentTarget.value,
++																modelSource: 'override',
++																providerId: ref.providerId,
++																modelId: ref.modelId,
+ 															}
+-														: s,
+-												),
+-											};
+-										}}
+-										placeholder="Define the AI's role and expertise, e.g., 'You are an expert at formatting meeting notes. Structure the text into clear sections with bullet points.'"
+-									/>
+-								</Field.Field>
+-								<Field.Field>
 -									<Field.Label for="prompt_transform.userPromptTemplate"
-+									<Field.Label
-+										for={`prompt_transform.userPromptTemplate-${index}`}
- 										>User Prompt Template</Field.Label
- 									>
- 									<Textarea
+-										>User Prompt Template</Field.Label
+-									>
+-									<Textarea
 -										id="prompt_transform.userPromptTemplate"
-+										id={`prompt_transform.userPromptTemplate-${index}`}
- 										value={step['prompt_transform.userPromptTemplate']}
- 										oninput={(e) => {
- 											transformation = {
-@@ -702,28 +555,6 @@
- 										</Field.Description>
- 									{/if}
- 								</Field.Field>
+-										value={step['prompt_transform.userPromptTemplate']}
+-										oninput={(e) => {
+-											transformation = {
+-												...transformation,
+-												steps: transformation.steps.map((s, i) =>
+-													i === index
+-														? {
+-																...s,
+-																'prompt_transform.userPromptTemplate':
+-																	e.currentTarget.value,
+-															}
+-														: s,
+-												),
+-											};
+-										}}
+-										placeholder="Tell the AI what to do with your text. Use {'{{input}}'} where you want your text to appear, e.g., 'Format this transcript into clear sections: {'{{input}}'}'"
+-									/>
+-									{#if step['prompt_transform.userPromptTemplate'] && !step['prompt_transform.userPromptTemplate'].includes('{{input}}')}
+-										<Field.Description>
+-											<span class="text-warning font-semibold">
+-												Remember to include {'{{input}}'} in your prompt - this is
+-												where your text will be inserted!
+-											</span>
+-										</Field.Description>
+-									{/if}
+-								</Field.Field>
 -								<Accordion.Root type="single" class="w-full">
 -									<Accordion.Item class="border-none" value="advanced">
 -										<Accordion.Trigger class="text-sm">
@@ -5230,9 +5850,425 @@ index 5cc6dc2..41cb5d4 100644
 -										</Accordion.Content>
 -									</Accordion.Item>
 -								</Accordion.Root>
++														: {
++																modelSource: 'global',
++																providerId: '',
++																modelId: '',
++															},
++												);
++											}}
++											class="h-8 w-full bg-background text-xs"
++										/>
++										<Textarea
++											aria-label="System Prompt Template"
++											value={step['prompt_transform.systemPromptTemplate']}
++											oninput={(e) => {
++												const val = e.currentTarget.value;
++												updateStep(stepIdx, (s) => ({
++													...s,
++													'prompt_transform.systemPromptTemplate': val,
++												}));
++											}}
++											placeholder="System prompt for this chained step..."
++											class="min-h-[84px] bg-background text-xs"
++										/>
++										<Input
++											aria-label="User Prompt Template"
++											value={step['prompt_transform.userPromptTemplate']}
++											oninput={(e) => {
++												const val = e.currentTarget.value;
++												updateStep(stepIdx, (s) => ({
++													...s,
++													'prompt_transform.userPromptTemplate': val,
++												}));
++											}}
++											placeholder={'{{input}}'}
++											class="h-8 bg-background font-mono text-xs"
++										/>
++									</div>
++								{/if}
  							</div>
- 						{/if}
- 					</Card.Content>
+-						{/if}
+-					</Card.Content>
+-				</div>
+-			{/each}
+-		</div>
+-
+-		<Button
+-			onclick={addStep}
+-			variant={transformation.steps.length === 0 ? 'default' : 'outline'}
+-			class="w-full"
+-		>
+-			<PlusIcon class="size-4" />
+-			{transformation.steps.length === 0
+-				? 'Add Your First Step'
+-				: 'Add Another Step'}
+-		</Button>
+-	</section>
++						{/each}
++					</div>
++				{:else}
++					<p class="text-[11px] text-muted-foreground">
++						No additional steps. Add regex find-and-replace rules if you need deterministic cleanup after AI polishing.
++					</p>
++				{/if}
++			</div>
++		</Collapsible.Content>
++	</Collapsible.Root>
+ </div>
+diff --git a/apps/whispering/src/lib/components/transformations-editor/Editor.svelte b/apps/whispering/src/lib/components/transformations-editor/Editor.svelte
+index ab22979..4e5f171 100644
+--- a/apps/whispering/src/lib/components/transformations-editor/Editor.svelte
++++ b/apps/whispering/src/lib/components/transformations-editor/Editor.svelte
+@@ -1,43 +1,120 @@
+ <script lang="ts">
+-	import * as Resizable from '@epicenter/ui/resizable';
+ 	import { rpc } from '$lib/query';
+ 	import type { Transformation } from '$lib/services/isomorphic/db';
++	import { cn } from '@epicenter/ui/utils';
+ 	import { createQuery } from '@tanstack/svelte-query';
+ 	import Configuration from './Configuration.svelte';
+ 	import Runs from './Runs.svelte';
+ 	import Test from './Test.svelte';
+ 
+-	let { transformation = $bindable() }: { transformation: Transformation } =
+-		$props();
++	export type EditorTab = 'rules' | 'test' | 'runs';
+ 
+-	const transformationRunsByTransformationIdQuery = createQuery(
+-		() => rpc.db.runs.getByTransformationId(() => transformation.id).options,
++	let {
++		transformation = $bindable(),
++		activeTab = $bindable<EditorTab>('rules'),
++		showRuns = true,
++		showTabsHeader = true,
++		onNavigateAway,
++	}: {
++		transformation: Transformation;
++		activeTab?: EditorTab;
++		showRuns?: boolean;
++		showTabsHeader?: boolean;
++		onNavigateAway?: (href: string) => void;
++	} = $props();
++
++	const transformationRunsByTransformationIdQuery = createQuery(() => ({
++		...rpc.db.runs.getByTransformationId(() => transformation.id).options,
++		enabled: showRuns && Boolean(transformation.id),
++	}));
++
++	const runsCount = $derived(
++		transformationRunsByTransformationIdQuery.data?.length ?? 0,
+ 	);
+ </script>
+ 
+-<Resizable.PaneGroup direction="horizontal">
+-	<Resizable.Pane>
+-		<Configuration bind:transformation />
+-	</Resizable.Pane>
+-	<Resizable.Handle withHandle />
+-	<Resizable.Pane>
+-		<Resizable.PaneGroup direction="vertical">
+-			<Resizable.Pane>
+-				<Test {transformation} />
+-			</Resizable.Pane>
+-			<Resizable.Handle withHandle />
+-			<Resizable.Pane>
+-				{#if transformationRunsByTransformationIdQuery.isPending}
+-					<div class="text-muted-foreground text-sm p-4">Loading runs...</div>
+-				{:else if transformationRunsByTransformationIdQuery.error}
+-					<div class="text-destructive text-sm p-4">
+-						Error loading transformation runs: {transformationRunsByTransformationIdQuery
+-							.error.message}
+-					</div>
+-				{:else if transformationRunsByTransformationIdQuery.data}
+-					<Runs runs={transformationRunsByTransformationIdQuery.data} />
++<div class={showTabsHeader ? 'flex h-full min-h-0 flex-col gap-4' : 'flex flex-col'}>
++	{#if showTabsHeader}
++		<div class="flex items-center justify-end">
++			<div
++				role="tablist"
++				aria-label="Editor sections"
++				class="inline-flex items-center gap-0.5 rounded-lg bg-[var(--voice-segment-track)] p-0.5"
++			>
++				<button
++					type="button"
++					role="tab"
++					aria-selected={activeTab === 'rules'}
++					onclick={() => (activeTab = 'rules')}
++					class={cn(
++						'rounded-md px-3 py-1 text-xs font-medium transition-colors',
++						activeTab === 'rules'
++							? 'bg-[var(--voice-segment-active)] text-foreground shadow-2xs'
++							: 'text-muted-foreground hover:text-foreground',
++					)}
++				>
++					Rules
++				</button>
++				<button
++					type="button"
++					role="tab"
++					aria-selected={activeTab === 'test'}
++					onclick={() => (activeTab = 'test')}
++					class={cn(
++						'rounded-md px-3 py-1 text-xs font-medium transition-colors',
++						activeTab === 'test'
++							? 'bg-[var(--voice-segment-active)] text-foreground shadow-2xs'
++							: 'text-muted-foreground hover:text-foreground',
++					)}
++				>
++					Test
++				</button>
++				{#if showRuns}
++					<button
++						type="button"
++						role="tab"
++						aria-selected={activeTab === 'runs'}
++						onclick={() => (activeTab = 'runs')}
++						class={cn(
++							'inline-flex items-center gap-1 rounded-md px-3 py-1 text-xs font-medium transition-colors',
++							activeTab === 'runs'
++								? 'bg-[var(--voice-segment-active)] text-foreground shadow-2xs'
++								: 'text-muted-foreground hover:text-foreground',
++						)}
++					>
++						<span>Runs</span>
++						{#if runsCount > 0}
++							<span data-no-translate class="font-mono text-[10.5px] opacity-75">
++								{runsCount}
++							</span>
++						{/if}
++					</button>
+ 				{/if}
+-			</Resizable.Pane>
+-		</Resizable.PaneGroup>
+-	</Resizable.Pane>
+-</Resizable.PaneGroup>
++			</div>
++		</div>
++	{/if}
++
++	<!-- Keep Configuration and Test mounted across tab switches so prompt iteration
++	     never loses test input/output or collapses Advanced options; avoid nested
++	     overflow-y-auto when hosted inside Sheet's single scroll container. -->
++	<div class={showTabsHeader ? 'min-h-0 flex-1 overflow-y-auto' : ''}>
++		<div class={activeTab === 'rules' ? '' : 'hidden'}>
++			<Configuration bind:transformation {onNavigateAway} />
++		</div>
++		<div class={activeTab === 'test' ? '' : 'hidden'}>
++			<Test {transformation} />
++		</div>
++		{#if showRuns && activeTab === 'runs'}
++			{#if transformationRunsByTransformationIdQuery.isPending}
++				<div class="p-4 text-sm text-muted-foreground">Loading runs...</div>
++			{:else if transformationRunsByTransformationIdQuery.error}
++				<div class="p-4 text-sm text-destructive">
++					Error loading transformation runs: {transformationRunsByTransformationIdQuery
++						.error.message}
++				</div>
++			{:else if transformationRunsByTransformationIdQuery.data}
++				<Runs runs={transformationRunsByTransformationIdQuery.data} />
++			{/if}
++		{/if}
++	</div>
++</div>
+diff --git a/apps/whispering/src/lib/components/transformations-editor/Test.svelte b/apps/whispering/src/lib/components/transformations-editor/Test.svelte
+index a5c35f0..d6833dd 100644
+--- a/apps/whispering/src/lib/components/transformations-editor/Test.svelte
++++ b/apps/whispering/src/lib/components/transformations-editor/Test.svelte
+@@ -1,14 +1,19 @@
+ <script lang="ts">
++	import { Button } from '@epicenter/ui/button';
+ 	import * as Field from '@epicenter/ui/field';
++	import { Spinner } from '@epicenter/ui/spinner';
+ 	import { Textarea } from '@epicenter/ui/textarea';
+-	import { Button } from '@epicenter/ui/button';
+-	import * as SectionHeader from '@epicenter/ui/section-header';
+-	import { Separator } from '@epicenter/ui/separator';
+ 	import { rpc } from '$lib/query';
+ 	import type { Transformation } from '$lib/services/isomorphic/db';
+-	import { createMutation } from '@tanstack/svelte-query';
+-	import { Spinner } from '@epicenter/ui/spinner';
++	import {
++		findCardAndModel,
++		formatModelDisplayLabel,
++		resolveEffectiveStepBinding,
++	} from '$lib/services/isomorphic/providers';
++	import { providers } from '$lib/stores/providers.svelte';
++	import AlertTriangleIcon from '@lucide/svelte/icons/alert-triangle';
+ 	import PlayIcon from '@lucide/svelte/icons/play';
++	import { createMutation } from '@tanstack/svelte-query';
+ 
+ 	const transformInput = createMutation(
+ 		() => rpc.transformer.transformInput.options,
+@@ -18,55 +23,140 @@
+ 
+ 	let input = $state('');
+ 	let output = $state('');
+-</script>
++	let runError = $state<string | null>(null);
++	let lastTransformationId = $state('');
++
++	$effect(() => {
++		const id = transformation.id;
++		if (id !== lastTransformationId) {
++			lastTransformationId = id;
++			output = '';
++			runError = null;
++		}
++	});
+ 
+-<div class="flex flex-col gap-6 overflow-y-auto h-full px-2">
+-	<SectionHeader.Root>
+-		<SectionHeader.Title>Test Transformation</SectionHeader.Title>
+-		<SectionHeader.Description>
+-			Try out your transformation with sample input
+-		</SectionHeader.Description>
+-	</SectionHeader.Root>
++	const effectiveModelCaption = $derived.by(() => {
++		const promptStep = transformation.steps.find(
++			(s) => s.type === 'prompt_transform',
++		);
++		if (!promptStep) return null;
++		const binding = resolveEffectiveStepBinding(promptStep, providers.value);
++		if (binding.modelSource === 'override') {
++			if (!binding.providerId || !binding.modelId) {
++				return { source: 'override' as const, detail: null };
++			}
++			const found = findCardAndModel(providers.value.cards, {
++				providerId: binding.providerId,
++				modelId: binding.modelId,
++			});
++			const label = found?.model
++				? formatModelDisplayLabel(found.model)
++				: binding.modelId;
++			return {
++				source: 'override' as const,
++				detail: found ? `${found.card.name} · ${label}` : label,
++			};
++		}
+ 
+-	<Separator />
++		const ref = providers.value.activePolishModel;
++		if (!ref) return { source: 'global' as const, detail: null };
++		const found = findCardAndModel(providers.value.cards, ref);
++		const label = found?.model
++			? formatModelDisplayLabel(found.model)
++			: ref.modelId;
++		return {
++			source: 'global' as const,
++			detail: found ? `${found.card.name} · ${label}` : label,
++		};
++	});
+ 
+-	<div class="grid grid-cols-1 md:grid-cols-2 gap-6">
++	function handleRunTest() {
++		output = '';
++		runError = null;
++		transformInput.mutate(
++			{ input, transformation },
++			{
++				onSuccess: (o) => {
++					if (o !== undefined && o !== null) {
++						output = o;
++					}
++				},
++				onError: (error) => {
++					runError = error.description || error.title || 'Transformation failed';
++					rpc.notify.error.execute(error);
++				},
++			},
++		);
++	}
++</script>
++
++<div class="flex flex-col gap-4">
++	{#if effectiveModelCaption}
++		<div class="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
++			<span>
++				{effectiveModelCaption.source === 'override'
++					? 'Testing with custom model:'
++					: 'Testing with global primary model:'}
++			</span>
++			{#if effectiveModelCaption.detail}
++				<span data-no-translate class="font-mono font-medium text-foreground">
++					{effectiveModelCaption.detail}
++				</span>
++			{:else}
++				<span class="text-[var(--voice-warning-ink)]">
++					{effectiveModelCaption.source === 'override'
++						? 'Model not selected'
++						: 'No default model configured yet'}
++				</span>
++			{/if}
++		</div>
++	{/if}
++
++	<div class="grid grid-cols-1 gap-4">
+ 		<Field.Field>
+-			<Field.Label for="input">Input Text</Field.Label>
++			<Field.Label for="test-input" class="text-xs font-semibold">
++				Input Text
++			</Field.Label>
+ 			<Textarea
+-				id="input"
++				id="test-input"
+ 				bind:value={input}
+-				placeholder="Enter text to transform..."
++				placeholder="Enter sample speech transcript to test..."
+ 				rows={5}
++				class="rounded-xl bg-background/80 text-[13px] leading-relaxed"
+ 			/>
+ 		</Field.Field>
+ 
++		{#if runError}
++			<div
++				role="alert"
++				class="flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/8 px-3 py-2.5 text-xs text-destructive"
++			>
++				<AlertTriangleIcon class="mt-0.5 size-3.5 shrink-0" />
++				<span class="break-words">{runError}</span>
++			</div>
++		{/if}
++
+ 		<Field.Field>
+-			<Field.Label for="output">Output Text</Field.Label>
++			<Field.Label for="test-output" class="text-xs font-semibold">
++				Output Text
++			</Field.Label>
+ 			<Textarea
+-				id="output"
++				id="test-output"
+ 				value={output}
+ 				placeholder="Transformed text will appear here..."
+ 				rows={5}
+ 				readonly
++				class="rounded-xl bg-[var(--voice-surface-low)]/75 text-[13px] leading-relaxed"
+ 			/>
+ 		</Field.Field>
+ 	</div>
+ 
+ 	<Button
+-		onclick={() =>
+-			transformInput.mutate(
+-				{ input, transformation },
+-				{
+-					onSuccess: (o) => {
+-						if (o) {
+-							output = o;
+-						}
+-					},
+-				},
+-			)}
+-		disabled={!input.trim() || transformation.steps.length === 0}
+-		class="w-full"
++		onclick={handleRunTest}
++		disabled={!input.trim() ||
++			transformation.steps.length === 0 ||
++			transformInput.isPending}
++		class="w-full rounded-xl"
+ 	>
+ 		{#if transformInput.isPending}
+ 			<Spinner />
 diff --git a/apps/whispering/src/lib/constants/audio/recording-modes.ts b/apps/whispering/src/lib/constants/audio/recording-modes.ts
 index 5010b5e..79a0130 100644
 --- a/apps/whispering/src/lib/constants/audio/recording-modes.ts
@@ -16371,10 +17407,10 @@ index 127b063..93ba38f 100644
  	</div>
  </div>
 diff --git a/apps/whispering/src/routes/(app)/(config)/settings/api-keys/+page.svelte b/apps/whispering/src/routes/(app)/(config)/settings/api-keys/+page.svelte
-index 4bbec21..467f799 100644
+index 4bbec21..c1f8c5b 100644
 --- a/apps/whispering/src/routes/(app)/(config)/settings/api-keys/+page.svelte
 +++ b/apps/whispering/src/routes/(app)/(config)/settings/api-keys/+page.svelte
-@@ -1,100 +1,447 @@
+@@ -1,100 +1,590 @@
  <script lang="ts">
 +	import { onMount } from 'svelte';
 +	import { confirmationDialog } from '$lib/components/ConfirmationDialog.svelte';
@@ -16405,6 +17441,7 @@ index 4bbec21..467f799 100644
 +	import {
 +		createCardFromPreset,
 +		findCardAndModel,
++		formatModelDisplayLabel,
 +		getProviderPreset,
 +		PROVIDER_PRESETS,
 +		type ProviderCard,
@@ -16415,11 +17452,13 @@ index 4bbec21..467f799 100644
 +		providers,
 +	} from '$lib/stores/providers.svelte';
 +	import AlertTriangleIcon from '@lucide/svelte/icons/alert-triangle';
++	import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
 +	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 +	import KeyRoundIcon from '@lucide/svelte/icons/key-round';
 +	import PlusIcon from '@lucide/svelte/icons/plus';
 +	import RouteIcon from '@lucide/svelte/icons/route';
 +	import SearchIcon from '@lucide/svelte/icons/search';
++	import XIcon from '@lucide/svelte/icons/x';
 +
 +	let presetPickerOpen = $state(false);
 +	let editingState = $state<{
@@ -16429,6 +17468,13 @@ index 4bbec21..467f799 100644
 +	} | null>(null);
 +	let disabledCardsOpen = $state(false);
 +
++	// Drag-and-drop state across enabled cards
++	let draggingCardId = $state<string | null>(null);
++	let dropTarget = $state<{
++		cardId: string;
++		position: 'before' | 'after';
++	} | null>(null);
++
 +	onMount(() => {
 +		void ensureProvidersMigrated();
 +	});
@@ -16437,15 +17483,35 @@ index 4bbec21..467f799 100644
 +	const enabledCards = $derived(allCards.filter((c) => c.enabled));
 +	const disabledCards = $derived(allCards.filter((c) => !c.enabled));
 +
-+	const activeDefaultStatus = $derived.by(() => {
++	const primarySummary = $derived.by(() => {
 +		const ref = providers.value.activePolishModel;
-+		if (!ref) return { kind: 'missing' as const };
++		if (!ref) return null;
 +		const found = findCardAndModel(allCards, ref);
-+		if (!found) return { kind: 'missing' as const };
-+		if (!found.card.enabled) {
-+			return { kind: 'disabled' as const, cardName: found.card.name };
-+		}
-+		return { kind: 'ok' as const };
++		if (!found) return null;
++		const rankIdx = enabledCards.findIndex((c) => c.id === found.card.id);
++		return {
++			cardName: found.card.name,
++			modelLabel: found.model
++				? formatModelDisplayLabel(found.model)
++				: ref.modelId,
++			enabled: found.card.enabled,
++			rank: rankIdx >= 0 ? rankIdx + 1 : null,
++		};
++	});
++
++	const fallbackSummary = $derived.by(() => {
++		const ref = providers.value.fallbackPolishModel;
++		if (!ref) return null;
++		const found = findCardAndModel(allCards, ref);
++		if (!found || !found.card.enabled) return null;
++		const rankIdx = enabledCards.findIndex((c) => c.id === found.card.id);
++		return {
++			cardName: found.card.name,
++			modelLabel: found.model
++				? formatModelDisplayLabel(found.model)
++				: ref.modelId,
++			rank: rankIdx >= 0 ? rankIdx + 1 : null,
++		};
 +	});
 +
 +	/** Featured reference templates shown in the CC-Switch-style bottom tray. */
@@ -16565,6 +17631,80 @@ index 4bbec21..467f799 100644
 +		if (preset.protocol === 'google-gemini') return 'Gemini';
 +		return 'OpenAI-compatible';
 +	}
++
++	function handleCardDragStart(card: ProviderCard, event: DragEvent) {
++		draggingCardId = card.id;
++		if (event.dataTransfer) {
++			event.dataTransfer.effectAllowed = 'move';
++			event.dataTransfer.setData('text/plain', card.id);
++		}
++	}
++
++	function handleCardDragOver(card: ProviderCard, event: DragEvent) {
++		if (!draggingCardId || draggingCardId === card.id) return;
++		event.preventDefault();
++		if (event.dataTransfer) {
++			event.dataTransfer.dropEffect = 'move';
++		}
++		const targetEl = event.currentTarget as HTMLElement | null;
++		const rect = targetEl?.getBoundingClientRect();
++		const position: 'before' | 'after' =
++			rect && event.clientY > rect.top + rect.height / 2 ? 'after' : 'before';
++		if (
++			dropTarget?.cardId !== card.id ||
++			dropTarget?.position !== position
++		) {
++			dropTarget = { cardId: card.id, position };
++		}
++	}
++
++	function handleCardDragLeave(card: ProviderCard, event: DragEvent) {
++		const container = event.currentTarget as HTMLElement | null;
++		const related = event.relatedTarget as Node | null;
++		if (container && related && container.contains(related)) {
++			return;
++		}
++		if (dropTarget?.cardId === card.id) {
++			dropTarget = null;
++		}
++	}
++
++	function handleCardDrop(card: ProviderCard, event: DragEvent) {
++		event.preventDefault();
++		const sourceId = draggingCardId;
++		const targetEl = event.currentTarget as HTMLElement | null;
++		const rect = targetEl?.getBoundingClientRect();
++		const resolvedPosition: 'before' | 'after' =
++			dropTarget?.cardId === card.id
++				? dropTarget.position
++				: rect && event.clientY > rect.top + rect.height / 2
++					? 'after'
++					: 'before';
++		draggingCardId = null;
++		dropTarget = null;
++		if (!sourceId || sourceId === card.id) return;
++
++		const ids = enabledCards.map((c) => c.id);
++		const fromIdx = ids.indexOf(sourceId);
++		const toIdx = ids.indexOf(card.id);
++		if (fromIdx < 0 || toIdx < 0) return;
++
++		const remaining = ids.filter((id) => id !== sourceId);
++		const anchorIdx = remaining.indexOf(card.id);
++		const insertIdx =
++			resolvedPosition === 'after' ? anchorIdx + 1 : anchorIdx;
++		remaining.splice(insertIdx, 0, sourceId);
++
++		providers.reorderCards([
++			...remaining,
++			...disabledCards.map((c) => c.id),
++		]);
++	}
++
++	function handleCardDragEnd() {
++		draggingCardId = null;
++		dropTarget = null;
++	}
  </script>
  
  <svelte:head>
@@ -16659,7 +17799,7 @@ index 4bbec21..467f799 100644
 +				API Configuration
 +			</h3>
 +			<p class="text-xs text-muted-foreground">
-+				Manage LLM endpoints used for text polishing and hotword extraction.
++				Drag enabled cards to set priority. Top card (#1) is the global primary model; pin any other card as the sole fallback.
 +			</p>
 +		</div>
 +		<Button type="button" size="sm" onclick={openBlankConfig} class="rounded-xl">
@@ -16668,7 +17808,75 @@ index 4bbec21..467f799 100644
 +		</Button>
 +	</div>
 +
-+	<!-- Scheme 1 Visual: Configuration List Card -->
++	<!-- Compact Live Global Routing Strip -->
++	{#if allCards.length > 0}
++		<div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-xs">
++			<div class="flex flex-wrap items-center gap-2">
++				<span class="font-semibold text-muted-foreground">Global routing</span>
++
++				{#if primarySummary && primarySummary.enabled}
++					<span class="inline-flex items-center gap-1.5 rounded-lg border border-[var(--voice-accent)]/30 bg-[var(--voice-accent-soft)] px-2.5 py-1">
++						<span
++							data-no-translate
++							class="font-mono text-[10.5px] font-bold text-[var(--voice-accent-ink)]"
++						>
++							#{primarySummary.rank ?? 1}
++						</span>
++						<span data-no-translate class="font-medium text-foreground">
++							{primarySummary.cardName}
++						</span>
++						<span data-no-translate class="text-muted-foreground">·</span>
++						<span data-no-translate class="font-mono font-semibold text-foreground">
++							{primarySummary.modelLabel}
++						</span>
++					</span>
++				{:else}
++					<span class="inline-flex items-center gap-1 rounded-lg border border-warning/30 bg-warning/10 px-2.5 py-1 text-[var(--voice-warning-ink)]">
++						<AlertTriangleIcon class="size-3.5" />
++						<span>No default model configured yet</span>
++					</span>
++				{/if}
++
++				<span class="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
++					<ArrowRightIcon class="size-3" />
++					<span>On error</span>
++				</span>
++
++				{#if fallbackSummary}
++					<span class="inline-flex items-center gap-1.5 rounded-lg border border-warning/35 bg-warning/10 px-2.5 py-1">
++						<span
++							data-no-translate
++							class="font-mono text-[10.5px] font-bold text-[var(--voice-warning-ink)]"
++						>
++							#{fallbackSummary.rank ?? '?'}
++						</span>
++						<span data-no-translate class="font-medium text-foreground">
++							{fallbackSummary.cardName}
++						</span>
++						<span data-no-translate class="text-muted-foreground">·</span>
++						<span data-no-translate class="font-mono font-semibold text-foreground">
++							{fallbackSummary.modelLabel}
++						</span>
++						<button
++							type="button"
++							title="Clear fallback model"
++							aria-label="Clear fallback model"
++							onclick={() => providers.setFallbackPolishModel(null)}
++							class="ml-0.5 inline-flex size-4 items-center justify-center rounded text-muted-foreground hover:bg-warning/20 hover:text-foreground"
++						>
++							<XIcon class="size-3" />
++						</button>
++					</span>
++				{:else}
++					<span class="rounded-lg border border-dashed border-border px-2.5 py-1 text-muted-foreground">
++						No fallback designated
++					</span>
++				{/if}
++			</div>
++		</div>
++	{/if}
++
++	<!-- Priority Configuration List Card -->
 +	<SettingsSection title="Configuration List" icon={KeyRoundIcon} divided={false}>
 +		{#snippet aside()}
 +			<span class="font-mono tabular-nums" data-no-translate>
@@ -16688,9 +17896,17 @@ index 4bbec21..467f799 100644
 +		{:else}
 +			<div class="space-y-2.5 p-3.5">
 +				{#if enabledCards.length > 0}
-+					{#each enabledCards as card (card.id)}
++					{#each enabledCards as card, idx (card.id)}
 +						<ProviderCardItem
 +							{card}
++							rank={idx + 1}
++							draggable={enabledCards.length > 1}
++							canMoveUp={idx > 0}
++							canMoveDown={idx < enabledCards.length - 1}
++							isDragging={draggingCardId === card.id}
++							dropPosition={dropTarget?.cardId === card.id
++								? dropTarget.position
++								: null}
 +							activePolishModel={providers.value.activePolishModel}
 +							fallbackPolishModel={providers.value.fallbackPolishModel}
 +							activeExtractorModel={providers.value.activeExtractorModel}
@@ -16699,9 +17915,18 @@ index 4bbec21..467f799 100644
 +							onDelete={handleDeleteCard}
 +							onToggleEnabled={(c, enabled) =>
 +								providers.toggleCardEnabled(c.id, enabled)}
-+							onSetDefault={(ref) => providers.setActivePolishModel(ref)}
++							onSetDefault={(ref) => providers.promoteModelToPrimary(ref)}
 +							onSetFallback={(ref) => providers.setFallbackPolishModel(ref)}
 +							onSetExtractor={(ref) => providers.setActiveExtractorModel(ref)}
++							onSelectCardModel={(cardId, modelId) =>
++								providers.setCardPrimaryModel(cardId, modelId)}
++							onMoveUp={(c) => providers.moveCardByOffset(c.id, -1)}
++							onMoveDown={(c) => providers.moveCardByOffset(c.id, 1)}
++							onDragStart={handleCardDragStart}
++							onDragOver={handleCardDragOver}
++							onDragLeave={handleCardDragLeave}
++							onDrop={handleCardDrop}
++							onDragEnd={handleCardDragEnd}
 +							onUpdateModel={(c, model) =>
 +								providers.upsertModelOnCard(c.id, model)}
 +						/>
@@ -16734,6 +17959,7 @@ index 4bbec21..467f799 100644
 +							{#each disabledCards as card (card.id)}
 +								<ProviderCardItem
 +									{card}
++									rank={null}
 +									activePolishModel={providers.value.activePolishModel}
 +									fallbackPolishModel={providers.value.fallbackPolishModel}
 +									activeExtractorModel={providers.value.activeExtractorModel}
@@ -16742,7 +17968,7 @@ index 4bbec21..467f799 100644
 +									onDelete={handleDeleteCard}
 +									onToggleEnabled={(c, enabled) =>
 +										providers.toggleCardEnabled(c.id, enabled)}
-+									onSetDefault={(ref) => providers.setActivePolishModel(ref)}
++									onSetDefault={(ref) => providers.promoteModelToPrimary(ref)}
 +									onSetFallback={(ref) =>
 +										providers.setFallbackPolishModel(ref)}
 +									onSetExtractor={(ref) =>
@@ -16758,7 +17984,7 @@ index 4bbec21..467f799 100644
 +		{/if}
 +	</SettingsSection>
 +
-+	<!-- Scheme 3 Add-on-Demand: CC-Switch Style Reference Templates Tray -->
++	<!-- Add-on-Demand: CC-Switch Style Reference Templates Tray -->
 +	<section class="rounded-2xl border border-dashed border-input bg-card/70 p-4 space-y-3">
 +		<div class="flex flex-wrap items-baseline justify-between gap-2">
 +			<div>
@@ -16798,61 +18024,14 @@ index 4bbec21..467f799 100644
 +		</div>
 +	</section>
 +
-+	<!-- Global Default Model Routing Card -->
++	<!-- Compact Hotword Extraction Model Override -->
 +	<SettingsSection
-+		title="Default Model Routing"
-+		description="Polish modes set to follow default will switch automatically when changed here."
++		title="Dictionary Extraction Model"
 +		icon={RouteIcon}
 +	>
 +		<SettingsRow
-+			title="Default polish model"
-+			description="Primary model used to clean filler words and fix typos."
-+			htmlFor="global-default-polish-model"
-+		>
-+			{#snippet extra()}
-+				{#if activeDefaultStatus.kind === 'disabled'}
-+					<p class="inline-flex items-center gap-1 text-xs text-warning">
-+						<AlertTriangleIcon class="size-3.5" />
-+						Selected default provider is currently disabled. Enable it or choose another model.
-+					</p>
-+				{/if}
-+			{/snippet}
-+			{#snippet control()}
-+				<div class="w-full sm:w-64">
-+					<ProviderModelSelect
-+						id="global-default-polish-model"
-+						cards={allCards}
-+						value={providers.value.activePolishModel}
-+						onchange={(ref) => providers.setActivePolishModel(ref)}
-+						placeholder="Add a configuration first"
-+					/>
-+				</div>
-+			{/snippet}
-+		</SettingsRow>
-+
-+		<SettingsRow
-+			title="Fallback model"
-+			description="Tried automatically once if the default model fails or times out."
-+			htmlFor="global-fallback-model"
-+		>
-+			{#snippet control()}
-+				<div class="w-full sm:w-64">
-+					<ProviderModelSelect
-+						id="global-fallback-model"
-+						cards={allCards}
-+						value={providers.value.fallbackPolishModel}
-+						excludeRef={providers.value.activePolishModel}
-+						allowNull
-+						nullLabel="Disabled (no fallback)"
-+						onchange={(ref) => providers.setFallbackPolishModel(ref)}
-+					/>
-+				</div>
-+			{/snippet}
-+		</SettingsRow>
-+
-+		<SettingsRow
 +			title="Hotword extraction model"
-+			description="Used when extracting new terms from recent dictation history."
++			description="Defaults to the #1 global primary model unless overridden here."
 +			htmlFor="global-extractor-model"
 +		>
 +			{#snippet control()}
@@ -20830,44 +22009,37 @@ index 751eebe..e66152b 100644
 +	{/if}
 +</div>
 diff --git a/apps/whispering/src/routes/(app)/(config)/transformations/+page.svelte b/apps/whispering/src/routes/(app)/(config)/transformations/+page.svelte
-index 6397caa..3ac2148 100644
+index 6397caa..3dde0e6 100644
 --- a/apps/whispering/src/routes/(app)/(config)/transformations/+page.svelte
 +++ b/apps/whispering/src/routes/(app)/(config)/transformations/+page.svelte
-@@ -1,364 +1,469 @@
+@@ -1,364 +1,849 @@
  <script lang="ts">
-+	import { onMount } from 'svelte';
++	import { onMount, tick } from 'svelte';
  	import { confirmationDialog } from '$lib/components/ConfirmationDialog.svelte';
 -	import { TrashIcon } from '$lib/components/icons';
-+	import OpenFolderButton from '$lib/components/OpenFolderButton.svelte';
-+	import { PATHS } from '$lib/constants/paths';
-+	import { rpc } from '$lib/query';
-+	import { DEFAULT_TIER_TRANSFORMATION_IDS } from '$lib/services/isomorphic/context/app-classifier';
-+	import type { Transformation } from '$lib/services/isomorphic/db';
-+	import { DISABLED_TRANSFORMATION_SENTINEL } from '$lib/services/isomorphic/polish/router';
-+	import {
-+		findCardAndModel,
-+		formatModelDisplayLabel,
-+		resolveEffectiveStepBinding,
-+	} from '$lib/services/isomorphic/providers';
-+	import {
-+		ensureProvidersMigrated,
-+		providers,
-+	} from '$lib/stores/providers.svelte';
-+	import { settings } from '$lib/stores/settings.svelte';
- 	import { Badge } from '@epicenter/ui/badge';
- 	import { Button } from '@epicenter/ui/button';
+-	import { Badge } from '@epicenter/ui/badge';
+-	import { Button } from '@epicenter/ui/button';
 -	import * as ButtonGroup from '@epicenter/ui/button-group';
 -	import { Checkbox } from '@epicenter/ui/checkbox';
- 	import { Input } from '@epicenter/ui/input';
- 	import { Skeleton } from '@epicenter/ui/skeleton';
+-	import { Input } from '@epicenter/ui/input';
+-	import { Skeleton } from '@epicenter/ui/skeleton';
 -	import { SelectAllPopover, SortableTableHeader } from '@epicenter/ui/table';
 -	import * as Table from '@epicenter/ui/table';
--	import { rpc } from '$lib/query';
++	import OpenFolderButton from '$lib/components/OpenFolderButton.svelte';
++	import { PATHS } from '$lib/constants/paths';
+ 	import { rpc } from '$lib/query';
 -	import { type Transformation } from '$lib/services/isomorphic/db';
 -	import { createPersistedState } from '@epicenter/svelte-utils';
 -	import { viewTransition } from '$lib/utils/viewTransitions';
 -	import { createQuery } from '@tanstack/svelte-query';
--	import {
++	import { DEFAULT_TIER_TRANSFORMATION_IDS } from '$lib/services/isomorphic/context/app-classifier';
++	import type { Transformation } from '$lib/services/isomorphic/db';
++	import {
++		DISABLED_TRANSFORMATION_SENTINEL,
++		resolveAppTransformationId,
++		type TierRoutingOverrides,
++	} from '$lib/services/isomorphic/polish/router';
+ 	import {
 -		FlexRender,
 -		createTable as createSvelteTable,
 -		renderComponent,
@@ -20877,21 +22049,38 @@ index 6397caa..3ac2148 100644
 -		ColumnFiltersState,
 -		PaginationState,
 -	} from '@tanstack/table-core';
--	import {
++		findCardAndModel,
++		formatModelDisplayLabel,
++		resolveEffectiveStepBinding,
++	} from '$lib/services/isomorphic/providers';
+ 	import {
 -		getCoreRowModel,
 -		getFilteredRowModel,
 -		getPaginationRowModel,
 -		getSortedRowModel,
 -	} from '@tanstack/table-core';
 -	import * as Empty from '@epicenter/ui/empty';
++		ensureProvidersMigrated,
++		providers,
++	} from '$lib/stores/providers.svelte';
++	import { settings } from '$lib/stores/settings.svelte';
++	import { Button } from '@epicenter/ui/button';
++	import * as Select from '@epicenter/ui/select';
++	import { Skeleton } from '@epicenter/ui/skeleton';
++	import { cn } from '@epicenter/ui/utils';
 +	import AlertTriangleIcon from '@lucide/svelte/icons/alert-triangle';
++	import Code2Icon from '@lucide/svelte/icons/code-2';
 +	import CopyIcon from '@lucide/svelte/icons/copy';
-+	import PlusIcon from '@lucide/svelte/icons/plus';
++	import FileTextIcon from '@lucide/svelte/icons/file-text';
++	import LanguagesIcon from '@lucide/svelte/icons/languages';
++	import MessageSquareIcon from '@lucide/svelte/icons/message-square';
  	import SearchIcon from '@lucide/svelte/icons/search';
++	import SparklesIcon from '@lucide/svelte/icons/sparkles';
 +	import TrashIcon from '@lucide/svelte/icons/trash-2';
  	import WandSparklesIcon from '@lucide/svelte/icons/wand-sparkles';
 -	import { createRawSnippet } from 'svelte';
 -	import { type } from 'arktype';
++	import XIcon from '@lucide/svelte/icons/x';
 +	import { createMutation, createQuery } from '@tanstack/svelte-query';
 +	import { nanoid } from 'nanoid/non-secure';
  	import CreateTransformationButton from './CreateTransformationButton.svelte';
@@ -20927,13 +22116,42 @@ index 6397caa..3ac2148 100644
 +	});
 +
 +	let search = $state('');
++	let searchOpen = $state(false);
++	let searchInputEl = $state<HTMLInputElement | null>(null);
++	let searchTriggerEl = $state<HTMLButtonElement | null>(null);
 +	let createOpen = $state(false);
++	let editingId = $state<string | null>(null);
++
++	const AUTO_OPTION_VALUE = '__auto__';
 +
 +	const selectedId = $derived(
 +		settings.value['transformations.selectedTransformationId'],
 +	);
-+
++	const routingMode = $derived(settings.value['context.routing.mode']);
 +	const allTransformations = $derived(transformationsQuery.data ?? []);
++	const availableTransformationIds = $derived(
++		new Set(allTransformations.map((t) => t.id)),
++	);
++	const tierOverrides = $derived<TierRoutingOverrides>({
++		coding_terminal: settings.value['context.routing.coding_terminal'],
++		agent_chat: settings.value['context.routing.agent_chat'],
++		chat_social: settings.value['context.routing.chat_social'],
++		note_writing: settings.value['context.routing.note_writing'],
++		browser_general: settings.value['context.routing.browser_general'],
++	});
++
++	const editingTransformation = $derived(
++		editingId
++			? (allTransformations.find((t) => t.id === editingId) ?? null)
++			: null,
++	);
++	const isSearchExpanded = $derived(searchOpen || search.trim().length > 0);
++
++	$effect(() => {
++		if (editingId && !editingTransformation) {
++			editingId = null;
++		}
++	});
 +
 +	const filteredTransformations = $derived.by(() => {
 +		const q = search.trim().toLowerCase();
@@ -20945,21 +22163,22 @@ index 6397caa..3ac2148 100644
 +						t.id.toLowerCase().includes(q),
 +				)
 +			: allTransformations;
-+		// Keep sort order stable when toggling Default so the clicked card never jumps.
++		// Keep sort order stable when toggling Default so clicked rows never jump.
 +		return [...list].sort(
 +			(a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id),
 +		);
 +	});
 +
-+	const TIER_LABELS: ReadonlyArray<{
++	const TIER_CONFIGS: ReadonlyArray<{
 +		key:
 +			| 'context.routing.coding_terminal'
 +			| 'context.routing.agent_chat'
 +			| 'context.routing.chat_social'
 +			| 'context.routing.note_writing'
 +			| 'context.routing.browser_general';
-+		tier: keyof typeof DEFAULT_TIER_TRANSFORMATION_IDS;
++		tier: keyof TierRoutingOverrides;
 +		label: string;
++		apps: string;
 +	}> = [
  		{
 -			id: 'mark-selected',
@@ -20973,6 +22192,7 @@ index 6397caa..3ac2148 100644
 +			key: 'context.routing.coding_terminal',
 +			tier: 'coding_terminal',
 +			label: 'Coding & Terminal',
++			apps: 'VS Code, Cursor, Terminal, PowerShell',
  		},
  		{
 -			accessorKey: 'id',
@@ -20987,6 +22207,7 @@ index 6397caa..3ac2148 100644
 +			key: 'context.routing.agent_chat',
 +			tier: 'agent_chat',
 +			label: 'AI & Agent Chat',
++			apps: 'Orca, ChatGPT, Claude, Feishu',
  		},
  		{
 -			accessorKey: 'title',
@@ -20998,6 +22219,7 @@ index 6397caa..3ac2148 100644
 +			key: 'context.routing.chat_social',
 +			tier: 'chat_social',
 +			label: 'Social & Messaging',
++			apps: 'WeChat, QQ, Slack, Discord',
  		},
  		{
 -			accessorKey: 'description',
@@ -21009,6 +22231,7 @@ index 6397caa..3ac2148 100644
 +			key: 'context.routing.note_writing',
 +			tier: 'note_writing',
 +			label: 'Notes & Writing',
++			apps: 'Obsidian, Notion, Word, WPS',
  		},
  		{
 -			id: 'actions',
@@ -21023,6 +22246,7 @@ index 6397caa..3ac2148 100644
 +			key: 'context.routing.browser_general',
 +			tier: 'browser_general',
 +			label: 'General Browser',
++			apps: 'Edge, Chrome, Firefox tabs',
  		},
  	];
  
@@ -21063,38 +22287,17 @@ index 6397caa..3ac2148 100644
 -				sorting.value = updater(sorting.value);
 -			} else {
 -				sorting.value = updater;
-+	function resolveGlobalDefaultModelInfo(): {
-+		detail?: string;
-+		warning?: string;
-+	} {
-+		const ref = providers.value.activePolishModel;
-+		if (!ref) return {};
-+		const found = findCardAndModel(providers.value.cards, ref);
-+		if (!found) return { warning: 'Model unavailable' };
-+		const modelLabel = found.model
-+			? formatModelDisplayLabel(found.model)
-+			: ref.modelId;
-+		const detail = `${found.card.name} · ${modelLabel}`;
-+		if (!found.card.enabled) {
-+			return { detail, warning: 'Provider disabled' };
++	function resolveTierDisplay(
++		tier: (typeof TIER_CONFIGS)[number]['tier'],
++		value: string | null,
++	): { text: string; isUserTitle: boolean } {
++		if (value === DISABLED_TRANSFORMATION_SENTINEL) {
++			return { text: 'No polish (raw transcript)', isUserTitle: false };
 +		}
-+		return { detail };
-+	}
-+
-+	function resolveModeApiInfo(t: Transformation): {
-+		kind: 'global' | 'override' | 'warning' | 'rule' | 'empty';
-+		detail?: string;
-+		warning?: string;
-+	} {
-+		const promptStep = t.steps.find((s) => s.type === 'prompt_transform');
-+		if (!promptStep) {
-+			return t.steps.length > 0 ? { kind: 'rule' } : { kind: 'empty' };
-+		}
-+
-+		const binding = resolveEffectiveStepBinding(promptStep, providers.value);
-+		if (binding.modelSource === 'override') {
-+			if (!binding.providerId || !binding.modelId) {
-+				return { kind: 'warning', warning: 'Model not selected' };
++		if (value) {
++			const matched = allTransformations.find((t) => t.id === value);
++			if (matched) {
++				return { text: matched.title || matched.id, isUserTitle: true };
  			}
 -		},
 -		onColumnFiltersChange: (updater) => {
@@ -21102,16 +22305,40 @@ index 6397caa..3ac2148 100644
 -				columnFilters = updater(columnFilters);
 -			} else {
 -				columnFilters = updater;
-+			const found = findCardAndModel(providers.value.cards, {
-+				providerId: binding.providerId,
-+				modelId: binding.modelId,
-+			});
-+			if (!found) {
-+				return {
-+					kind: 'warning',
-+					detail: binding.modelId,
-+					warning: 'Model unavailable',
-+				};
++		}
++		const presetId = DEFAULT_TIER_TRANSFORMATION_IDS[tier];
++		const preset = presetId
++			? allTransformations.find((t) => t.id === presetId)
++			: null;
++		if (preset) {
++			return { text: preset.title || preset.id, isUserTitle: true };
++		}
++		return { text: 'Follow default mode', isUserTitle: false };
++	}
++
++	/**
++	 * Scans ALL `prompt_transform` steps (not only the first) so overrides or broken
++	 * providers on chained steps are never hidden behind "Follow global".
++	 * Priority: warning > override > global.
++	 */
++	function resolveModeModelPolicy(t: Transformation): {
++		kind: 'global' | 'override' | 'warning' | 'rule' | 'empty';
++		shortLabel?: string;
++		fullDetail?: string;
++		warning?: string;
++	} {
++		const promptSteps = t.steps.filter((s) => s.type === 'prompt_transform');
++		if (promptSteps.length === 0) {
++			return t.steps.length > 0 ? { kind: 'rule' } : { kind: 'empty' };
++		}
++
++		let firstOverride: { shortLabel: string; fullDetail: string } | null = null;
++		for (const step of promptSteps) {
++			const binding = resolveEffectiveStepBinding(step, providers.value);
++			if (binding.modelSource !== 'override') continue;
++
++			if (!binding.providerId || !binding.modelId) {
++				return { kind: 'warning', warning: 'Model not selected' };
  			}
 -		},
 -		onRowSelectionChange: (updater) => {
@@ -21119,12 +22346,17 @@ index 6397caa..3ac2148 100644
 -				rowSelection.value = updater(rowSelection.value);
 -			} else {
 -				rowSelection.value = updater;
-+			const modelLabel = found.model
-+				? formatModelDisplayLabel(found.model)
-+				: binding.modelId;
-+			const detail = `${found.card.name} · ${modelLabel}`;
-+			if (!found.card.enabled) {
-+				return { kind: 'warning', detail, warning: 'Provider disabled' };
++			const found = findCardAndModel(providers.value.cards, {
++				providerId: binding.providerId,
++				modelId: binding.modelId,
++			});
++			if (!found) {
++				return {
++					kind: 'warning',
++					shortLabel: binding.modelId,
++					fullDetail: binding.modelId,
++					warning: 'Model unavailable',
++				};
  			}
 -		},
 -		onPaginationChange: (updater) => {
@@ -21132,8 +22364,17 @@ index 6397caa..3ac2148 100644
 -				pagination = updater(pagination);
 -			} else {
 -				pagination = updater;
-+			if (!found.model && !promptStep._legacyInference) {
-+				return { kind: 'warning', detail, warning: 'Model removed' };
++			const modelLabel = found.model
++				? formatModelDisplayLabel(found.model)
++				: binding.modelId;
++			const fullDetail = `${found.card.name} · ${modelLabel}`;
++			if (!found.card.enabled) {
++				return {
++					kind: 'warning',
++					shortLabel: modelLabel,
++					fullDetail,
++					warning: 'Provider disabled',
++				};
  			}
 -		},
 -		onGlobalFilterChange: (updater) => {
@@ -21141,35 +22382,13 @@ index 6397caa..3ac2148 100644
 -				globalFilter = updater(globalFilter);
 -			} else {
 -				globalFilter = updater;
-+			return { kind: 'override', detail };
-+		}
-+
-+		const globalInfo = resolveGlobalDefaultModelInfo();
-+		if (globalInfo.warning) {
-+			return {
-+				kind: 'warning',
-+				detail: globalInfo.detail,
-+				warning: globalInfo.warning,
-+			};
-+		}
-+		return {
-+			kind: 'global',
-+			detail: globalInfo.detail,
-+		};
-+	}
-+
-+	function resolveModeAppLabels(t: Transformation): string[] {
-+		if (settings.value['context.routing.mode'] !== 'auto') {
-+			return [t.id === selectedId ? 'Global default' : 'Manual switch'];
-+		}
-+		const matchedLabels: string[] = [];
-+		for (const item of TIER_LABELS) {
-+			const configured = settings.value[item.key];
-+			if (configured === DISABLED_TRANSFORMATION_SENTINEL) continue;
-+			const effectiveId =
-+				configured ?? DEFAULT_TIER_TRANSFORMATION_IDS[item.tier];
-+			if (effectiveId === t.id) {
-+				matchedLabels.push(item.label);
++			if (!found.model && !step._legacyInference) {
++				return {
++					kind: 'warning',
++					shortLabel: modelLabel,
++					fullDetail,
++					warning: 'Model removed',
++				};
  			}
 -		},
 -		state: {
@@ -21184,9 +22403,92 @@ index 6397caa..3ac2148 100644
 -			},
 -			get pagination() {
 -				return pagination;
++			if (!firstOverride) {
++				firstOverride = { shortLabel: modelLabel, fullDetail };
++			}
 +		}
-+		if (matchedLabels.length > 0) return matchedLabels;
-+		return [t.id === selectedId ? 'General default' : 'Manual switch'];
++
++		if (firstOverride) {
++			return {
++				kind: 'override',
++				shortLabel: firstOverride.shortLabel,
++				fullDetail: firstOverride.fullDetail,
++			};
++		}
++
++		return { kind: 'global' };
++	}
++
++	/** Uses the exact runtime `resolveAppTransformationId` so displayed badges match execution 1:1. */
++	function resolveBoundSceneLabels(t: Transformation): string[] {
++		if (routingMode !== 'auto') {
++			return [];
++		}
++		const matched: string[] = [];
++		for (const item of TIER_CONFIGS) {
++			const resolvedId = resolveAppTransformationId({
++				appTier: item.tier,
++				routingMode,
++				selectedTransformationId: selectedId,
++				tierOverrides,
++				availableTransformationIds,
++			});
++			if (resolvedId === t.id) {
++				matched.push(item.label);
++			}
++		}
++		return matched;
++	}
++
++	function resolveModeIcon(t: Transformation) {
++		const hay = `${t.id} ${t.title} ${t.description}`.toLowerCase();
++		if (
++			hay.includes('dev') ||
++			hay.includes('code') ||
++			hay.includes('编程') ||
++			hay.includes('代码') ||
++			hay.includes('终端')
++		) {
++			return Code2Icon;
++		}
++		if (
++			hay.includes('translate') ||
++			hay.includes('翻译') ||
++			hay.includes('中译英') ||
++			hay.includes('english')
++		) {
++			return LanguagesIcon;
++		}
++		if (
++			hay.includes('writ') ||
++			hay.includes('doc') ||
++			hay.includes('书面') ||
++			hay.includes('文档') ||
++			hay.includes('笔记')
++		) {
++			return FileTextIcon;
++		}
++		if (
++			hay.includes('chat') ||
++			hay.includes('聊天') ||
++			hay.includes('日常')
++		) {
++			return MessageSquareIcon;
++		}
++		return SparklesIcon;
++	}
++
++	async function openSearch() {
++		searchOpen = true;
++		await tick();
++		searchInputEl?.focus();
++	}
++
++	async function closeSearchAndRestoreFocus() {
++		search = '';
++		searchOpen = false;
++		await tick();
++		searchTriggerEl?.focus();
 +	}
 +
 +	function toggleDefault(t: Transformation) {
@@ -21255,6 +22557,9 @@ index 6397caa..3ac2148 100644
 +				if (selectedId === t.id) {
 +					settings.updateKey('transformations.selectedTransformationId', null);
 +				}
++				if (editingId === t.id) {
++					editingId = null;
++				}
 +				rpc.notify.success.execute({
 +					title: 'Deleted transformation!',
 +					description: 'Your transformation has been deleted successfully.',
@@ -21276,43 +22581,14 @@ index 6397caa..3ac2148 100644
 -	<p class="text-muted-foreground">
 -		Your text transformations, stored locally in IndexedDB.
 -	</p>
-+<main class="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-5 px-4 pb-10 pt-2 sm:px-6">
-+	<!-- Page Header -->
-+	<div class="flex flex-wrap items-end justify-between gap-3">
-+		<div class="space-y-1">
-+			<h1 class="text-2xl font-bold tracking-tight text-foreground">
-+				Polish Modes
-+			</h1>
-+			<p class="text-xs text-muted-foreground">
-+				Automatically remove filler words and fix homophone typos, or switch modes by active app.
-+			</p>
-+		</div>
-+
-+		<div class="flex items-center gap-2">
-+			<OpenFolderButton
-+				getFolderPath={PATHS.DB.TRANSFORMATIONS}
-+				tooltipText="Open transformations folder"
-+			/>
-+			<CreateTransformationButton bind:open={createOpen} label="New mode" />
-+		</div>
-+	</div>
- 
+-
 -	<div class="flex items-center justify-between gap-2 w-full">
-+	<!-- Search Bar -->
-+	<div class="relative max-w-sm">
-+		<SearchIcon
-+			class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
-+		/>
- 		<Input
+-		<Input
 -			placeholder="Filter transformations..."
 -			type="text"
 -			class="w-full"
 -			bind:value={globalFilter}
-+			placeholder="Search polish modes..."
-+			type="search"
-+			class="rounded-xl bg-card pl-9 text-sm"
-+			bind:value={search}
- 		/>
+-		/>
 -		{#if selectedTransformationRows.length > 0}
 -			<Button
 -				tooltip="Delete selected transformations"
@@ -21348,65 +22624,32 @@ index 6397caa..3ac2148 100644
 -				<TrashIcon class="size-4" />
 -			</Button>
 -		{/if}
-+	</div>
++<main class="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-5 px-4 pb-10 pt-2 sm:px-6">
++	<!-- Page Header -->
++	<header class="flex flex-wrap items-end justify-between gap-3">
++		<div class="space-y-0.5">
++			<div class="flex items-center gap-2">
++				<h1 class="text-2xl font-bold tracking-tight text-foreground">
++					Polish Modes
++				</h1>
++				<OpenFolderButton
++					getFolderPath={PATHS.DB.TRANSFORMATIONS}
++					tooltipText="Open transformations folder"
++				/>
++			</div>
++			<p class="text-xs text-muted-foreground">
++				Switch styles automatically by active app or customize prompts; all modes follow the global model by default.
++			</p>
++		</div>
  
 -		<OpenFolderButton
 -			getFolderPath={PATHS.DB.TRANSFORMATIONS}
 -			tooltipText="Open transformations folder"
 -		/>
-+	<!-- 2-Column Card Wall -->
-+	{#if transformationsQuery.isPending}
-+		<div class="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-+			{#each { length: 4 } as _}
-+				<div class="space-y-3 rounded-2xl border border-border bg-card p-4">
-+					<Skeleton class="h-5 w-36" />
-+					<Skeleton class="h-10 w-full" />
-+					<Skeleton class="h-12 w-full rounded-xl" />
-+				</div>
-+			{/each}
-+		</div>
-+	{:else if filteredTransformations.length === 0 && search.trim()}
-+		<div class="flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-input bg-card/70 py-12 text-center">
-+			<SearchIcon class="size-6 text-muted-foreground" />
-+			<p class="text-sm font-medium text-foreground">No matching modes</p>
-+			<p class="text-xs text-muted-foreground">Try a different keyword or clear the search.</p>
-+		</div>
-+	{:else}
-+		<div class="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-+			{#each filteredTransformations as t (t.id)}
-+				{@const isDefault = t.id === selectedId}
-+				{@const apiInfo = resolveModeApiInfo(t)}
-+				{@const appLabels = resolveModeAppLabels(t)}
-+				<article
-+					class={isDefault
-+						? 'flex flex-col gap-3 rounded-2xl border border-[var(--voice-accent)] bg-card p-4 shadow-2xs ring-1 ring-[var(--voice-accent-soft)] transition-colors'
-+						: 'flex flex-col gap-3 rounded-2xl border border-border bg-card p-4 transition-colors hover:border-foreground/20'}
-+				>
-+					<div class="flex items-start justify-between gap-2">
-+						<h2
-+							data-no-translate={t.title ? '' : undefined}
-+							class="text-[15px] font-semibold tracking-tight text-foreground"
-+						>
-+							{t.title || 'Untitled mode'}
-+						</h2>
-+						{#if isDefault}
-+							<Badge
-+								class="shrink-0 rounded-full bg-[var(--voice-accent-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--voice-accent-ink)] hover:bg-[var(--voice-accent-soft)]"
-+							>
-+								Default
-+							</Badge>
-+						{/if}
-+					</div>
- 
+-
 -		<CreateTransformationButton />
 -	</div>
-+					<p
-+						data-no-translate={t.description ? '' : undefined}
-+						class="line-clamp-2 min-h-[2.5rem] flex-1 text-xs leading-relaxed text-muted-foreground"
-+					>
-+						{t.description || 'Custom text polishing rules for dictated transcripts.'}
-+					</p>
- 
+-
 -	<div class="rounded-md border">
 -		<Table.Root>
 -			<Table.Header>
@@ -21419,25 +22662,7 @@ index 6397caa..3ac2148 100644
 -										content={header.column.columnDef.header}
 -										context={header.getContext()}
 -									/>
-+					<!-- Compact Metadata Box -->
-+					<div class="space-y-1 rounded-xl bg-[var(--voice-surface-low)]/85 px-3 py-2 text-[11.5px] text-muted-foreground">
-+						<div class="flex items-baseline gap-1.5 truncate">
-+							<span class="shrink-0 text-muted-foreground/85">API:</span>
-+							<span class="truncate font-medium text-foreground/90">
-+								{#if apiInfo.kind === 'global'}
-+									<span>Follow default</span>{#if apiInfo.detail}<span data-no-translate> · {apiInfo.detail}</span>{/if}
-+								{:else if apiInfo.kind === 'override'}
-+									<span data-no-translate>{apiInfo.detail}</span>
-+								{:else if apiInfo.kind === 'warning'}
-+									<span class="inline-flex items-center gap-1 text-warning">
-+										<AlertTriangleIcon class="size-3 shrink-0" />
-+										<span>{apiInfo.warning}</span>{#if apiInfo.detail}<span data-no-translate> · {apiInfo.detail}</span>{/if}
-+									</span>
-+								{:else if apiInfo.kind === 'rule'}
-+									<span>Text find &amp; replace</span>
-+								{:else}
-+									<span>No steps yet</span>
- 								{/if}
+-								{/if}
 -							</Table.Head>
 -						{/each}
 -					</Table.Row>
@@ -21461,7 +22686,49 @@ index 6397caa..3ac2148 100644
 -							style="view-transition-name: {viewTransition.transformation(
 -								row.id,
 -							)}"
--						>
++		<div class="flex items-center gap-2">
++			<!-- Expandable Search matching Dictionary layout -->
++			<div
++				class={cn(
++					'flex h-8 items-center overflow-hidden rounded-lg border transition-[width,background-color,border-color,padding] duration-200 ease-out focus-within:border-foreground/25 focus-within:ring-2 focus-within:ring-ring',
++					isSearchExpanded
++						? 'w-52 border-border bg-card px-2.5'
++						: 'w-8 border-border/80 bg-card hover:border-foreground/20',
++				)}
++			>
++				{#if isSearchExpanded}
++					<SearchIcon class="size-3.5 shrink-0 text-muted-foreground" />
++					<input
++						bind:this={searchInputEl}
++						bind:value={search}
++						type="search"
++						aria-label="Search polish modes"
++						placeholder="Search polish modes..."
++						onblur={() => {
++							if (!search.trim()) {
++								search = '';
++								searchOpen = false;
++							}
++						}}
++						onkeydown={(e) => {
++							if (e.key === 'Escape') {
++								e.preventDefault();
++								void closeSearchAndRestoreFocus();
++							}
++						}}
++						class="ml-1.5 min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden"
++					/>
++					{#if search.trim()}
++						<button
++							type="button"
++							aria-label="Clear search"
++							onmousedown={(e) => e.preventDefault()}
++							onclick={() => {
++								search = '';
++								searchInputEl?.focus();
++							}}
++							class="ml-1 inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+ 						>
 -							{#each row.getVisibleCells() as cell}
 -								<Table.Cell>
 -									<FlexRender
@@ -21472,7 +22739,10 @@ index 6397caa..3ac2148 100644
 -							{/each}
 -						</Table.Row>
 -					{/each}
--				{:else}
++							<XIcon class="size-3" />
++						</button>
++					{/if}
+ 				{:else}
 -					<Table.Row>
 -						<Table.Cell colspan={columns.length}>
 -							<Empty.Root class="py-8">
@@ -21502,27 +22772,29 @@ index 6397caa..3ac2148 100644
 -							</Empty.Root>
 -						</Table.Cell>
 -					</Table.Row>
--				{/if}
++					<button
++						bind:this={searchTriggerEl}
++						type="button"
++						aria-label="Search polish modes"
++						title="Search polish modes"
++						onclick={() => void openSearch()}
++						class="inline-flex size-8 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
++					>
++						<SearchIcon class="size-3.5" />
++					</button>
+ 				{/if}
 -			</Table.Body>
 -		</Table.Root>
 -	</div>
-+							</span>
-+						</div>
-+						<div class="flex items-baseline gap-1.5 truncate">
-+							<span class="shrink-0 text-muted-foreground/85">Apps:</span>
-+							<span class="truncate font-medium text-foreground/90">
-+								{#each appLabels as label, idx (label)}
-+									{#if idx > 0}<span data-no-translate> · </span>{/if}<span>{label}</span>
-+								{/each}
-+							</span>
-+						</div>
-+					</div>
- 
+-
 -	<div class="flex items-center justify-between">
 -		<div class="text-muted-foreground text-sm">
 -			{selectedTransformationRows.length} of {table.getFilteredRowModel().rows
 -				.length} row(s) selected.
--		</div>
++			</div>
++
++			<CreateTransformationButton bind:open={createOpen} label="New mode" />
+ 		</div>
 -		<ButtonGroup.Root>
 -			<Button
 -				variant="outline"
@@ -21537,32 +22809,335 @@ index 6397caa..3ac2148 100644
 -				size="sm"
 -				onclick={() => table.nextPage()}
 -				disabled={!table.getCanNextPage()}
-+					<!-- Card Action Footer -->
-+					<div class="mt-auto flex items-center justify-between gap-2 border-t border-border/80 pt-2.5">
-+						{#if isDefault}
++	</header>
++
++	<!-- Scheme C Top: App-Aware Scene Routing Strip (5 Uniform Equal-Height Cards) -->
++	<section class="space-y-2.5" aria-label="App-aware routing">
++		<div class="flex flex-wrap items-center justify-between gap-2">
++			<div class="flex items-center gap-2">
++				<span class="text-xs font-semibold text-muted-foreground">
++					Switch polish mode by app
++				</span>
++				{#if !selectedId && routingMode === 'auto'}
++					<span class="rounded-md bg-warning/15 px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--voice-warning-ink)]">
++						Default mode paused
++					</span>
++				{/if}
++			</div>
++			<div class="inline-flex items-center gap-0.5 rounded-lg bg-[var(--voice-segment-track)] p-0.5">
++				<button
++					type="button"
++					aria-pressed={routingMode === 'auto'}
++					onclick={() => settings.updateKey('context.routing.mode', 'auto')}
++					class={cn(
++						'rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors',
++						routingMode === 'auto'
++							? 'bg-[var(--voice-segment-active)] text-foreground shadow-2xs'
++							: 'text-muted-foreground hover:text-foreground',
++					)}
++				>
++					Auto by active app
++				</button>
++				<button
++					type="button"
++					aria-pressed={routingMode === 'manual'}
++					onclick={() => settings.updateKey('context.routing.mode', 'manual')}
++					class={cn(
++						'rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors',
++						routingMode === 'manual'
++							? 'bg-[var(--voice-segment-active)] text-foreground shadow-2xs'
++							: 'text-muted-foreground hover:text-foreground',
++					)}
++				>
++					Always use default mode
++				</button>
++			</div>
++		</div>
++
++		{#if routingMode === 'auto'}
++			<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
++				{#each TIER_CONFIGS as tier (tier.key)}
++					{@const tierDisplay = resolveTierDisplay(
++						tier.tier,
++						settings.value[tier.key],
++					)}
++					{@const autoDisplay = resolveTierDisplay(tier.tier, null)}
++					<div class="flex h-[94px] flex-col justify-between rounded-xl border border-border bg-card p-2.5">
++						<div class="min-w-0">
++							<label
++								for={`scene-route-${tier.tier}`}
++								class="block truncate text-xs font-semibold text-foreground"
++							>
++								{tier.label}
++							</label>
++							<p
++								title={tier.apps}
++								class="mt-0.5 truncate text-[10.5px] text-muted-foreground"
++							>
++								{tier.apps}
++							</p>
++						</div>
++						<Select.Root
++							type="single"
++							value={settings.value[tier.key] ?? AUTO_OPTION_VALUE}
++							onValueChange={(value) => {
++								settings.updateKey(
++									tier.key,
++									value === AUTO_OPTION_VALUE ? null : value,
++								);
++							}}
++						>
++							<Select.Trigger
++								id={`scene-route-${tier.tier}`}
++								class="h-7 w-full rounded-lg bg-[var(--voice-card-bright)] px-2 text-[11.5px]"
++							>
++								<span
++									data-no-translate={tierDisplay.isUserTitle ? '' : undefined}
++									class="truncate"
++								>
++									{tierDisplay.text}
++								</span>
++							</Select.Trigger>
++							<Select.Content>
++								<Select.Item
++									value={AUTO_OPTION_VALUE}
++									label={`Auto (${autoDisplay.text})`}
++								/>
++								<Select.Item
++									value={DISABLED_TRANSFORMATION_SENTINEL}
++									label="No polish (raw transcript)"
++								/>
++								{#each allTransformations as t (t.id)}
++									<Select.Item value={t.id} label={t.title || t.id}>
++										<span data-no-translate class="truncate">
++											{t.title || t.id}
++										</span>
++									</Select.Item>
++								{/each}
++							</Select.Content>
++						</Select.Root>
++					</div>
++				{/each}
++			</div>
++		{:else}
++			<div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-border bg-card/60 px-3.5 py-2.5 text-xs text-muted-foreground">
++				<span>All apps currently use the active Default mode below.</span>
++			</div>
++		{/if}
++	</section>
++
++	<!-- Scheme C Bottom: Container-Responsive Strictly Aligned Fixed-Column Template List -->
++	<section class="@container space-y-1.5" aria-label="Polish mode templates">
++		{#if transformationsQuery.isPending}
++			<div class="flex flex-col gap-2">
++				{#each { length: 4 } as _}
++					<div class="flex h-[60px] items-center justify-between gap-4 rounded-xl border border-border bg-card px-4">
++						<div class="flex items-center gap-3">
++							<Skeleton class="size-8 rounded-lg" />
++							<div class="space-y-1.5">
++								<Skeleton class="h-3.5 w-32" />
++								<Skeleton class="h-3 w-56" />
++							</div>
++						</div>
++						<Skeleton class="h-7 w-28 rounded-lg" />
++					</div>
++				{/each}
++			</div>
++		{:else if filteredTransformations.length === 0 && search.trim()}
++			<div class="flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-input bg-card/70 py-12 text-center">
++				<SearchIcon class="size-5 text-muted-foreground" />
++				<p class="text-sm font-medium text-foreground">No matching modes</p>
++				<p class="text-xs text-muted-foreground">Try a different keyword or clear the search.</p>
++			</div>
++		{:else if filteredTransformations.length === 0}
++			<button
++				type="button"
++				onclick={() => (createOpen = true)}
++				class="flex min-h-[160px] w-full flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-input bg-card/60 p-6 text-center text-muted-foreground transition-colors hover:border-[var(--voice-accent)] hover:bg-card hover:text-[var(--voice-accent-ink)]"
+ 			>
+-				Next
+-			</Button>
+-		</ButtonGroup.Root>
+-	</div>
++				<span class="flex size-9 items-center justify-center rounded-xl bg-card text-foreground shadow-2xs">
++					<WandSparklesIcon class="size-4" />
++				</span>
++				<span class="text-sm font-semibold text-foreground">New Polish Mode</span>
++				<span class="max-w-xs text-xs text-muted-foreground">
++					Customize prompt rules and bind them to apps.
++				</span>
++			</button>
++		{:else}
++			<!-- Container-Aware Column Headers (prevents Col 1 collapse when Sidebar is open at 768-920px) -->
++			<div class="hidden items-center gap-3 px-4 pb-1 text-[11px] font-medium text-muted-foreground @[760px]:grid @[760px]:grid-cols-[minmax(0,1fr)_176px_120px_208px]">
++				<span>Mode &amp; description</span>
++				<span>Bound scenes</span>
++				<span>Model policy</span>
++				<span class="text-right">Actions</span>
++			</div>
++
++			<div class="flex flex-col gap-2">
++				{#each filteredTransformations as t (t.id)}
++					{@const isDefault = t.id === selectedId}
++					{@const modelPolicy = resolveModeModelPolicy(t)}
++					{@const boundScenes = resolveBoundSceneLabels(t)}
++					{@const ModeIcon = resolveModeIcon(t)}
++					{@const visibleScenes = boundScenes.slice(0, 2)}
++					{@const extraSceneCount = Math.max(0, boundScenes.length - 2)}
++
++					<div
++						class={cn(
++							'group relative grid h-[60px] grid-cols-[minmax(0,1fr)_auto] items-center gap-3 overflow-hidden rounded-xl border bg-card px-4 py-0 transition-colors hover:border-foreground/20 hover:bg-[var(--voice-card-bright)] @[760px]:grid-cols-[minmax(0,1fr)_176px_120px_208px]',
++							isDefault ? 'border-[var(--voice-accent)]/45' : 'border-border',
++						)}
++					>
++						<!-- 3px Left Accent Rail -->
++						<span
++							aria-hidden="true"
++							class={cn(
++								'pointer-events-none absolute inset-y-2.5 left-0 w-[3px] rounded-r-sm',
++								modelPolicy.kind === 'warning'
++									? 'bg-destructive'
++									: isDefault
++										? 'bg-[var(--voice-accent)]'
++										: modelPolicy.kind === 'override'
++											? 'bg-warning'
++											: 'bg-foreground/15',
++							)}
++						></span>
++
++						<!-- Col 1: Clickable Title & Single-Line Description -->
++						<button
++							type="button"
++							onclick={() => (editingId = t.id)}
++							class="flex min-w-0 cursor-pointer items-center gap-3 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
++						>
++							<span
++								class={cn(
++									'flex size-8 shrink-0 items-center justify-center rounded-lg border',
++									isDefault
++										? 'border-transparent bg-[var(--voice-accent-soft)] text-[var(--voice-accent-ink)]'
++										: 'border-border bg-[var(--voice-surface-low)] text-foreground/85',
++								)}
++							>
++								<ModeIcon class="size-4" />
++							</span>
++
++							<div class="min-w-0 flex-1">
++								<div class="flex min-w-0 items-center gap-1.5">
++									<span
++										data-no-translate={t.title ? '' : undefined}
++										class="truncate text-[13px] font-semibold leading-tight text-foreground"
++									>
++										{t.title || 'Untitled mode'}
++									</span>
++									{#if isDefault}
++										<span class="shrink-0 rounded-md bg-[var(--voice-accent-soft)] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-[var(--voice-accent-ink)]">
++											Default
++										</span>
++									{/if}
++								</div>
++								<p
++									data-no-translate={t.description ? '' : undefined}
++									class="mt-0.5 truncate text-[11.5px] leading-tight text-muted-foreground"
++								>
++									{t.description || 'Custom text polishing rules for dictated transcripts.'}
++								</p>
++							</div>
++						</button>
++
++						<!-- Col 2: Fixed-Width Bound Scenes -->
++						<div class="hidden min-w-0 items-center gap-1.5 overflow-hidden @[760px]:flex">
++							{#if routingMode !== 'auto'}
++								<span class="truncate text-[11.5px] text-muted-foreground">
++									{isDefault ? 'All apps' : 'Manual switch'}
++								</span>
++							{:else if visibleScenes.length > 0}
++								{#each visibleScenes as scene (scene)}
++									<span
++										title={scene}
++										class="max-w-[82px] truncate rounded-md border border-border bg-[var(--voice-surface-low)] px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground"
++									>
++										{scene}
++									</span>
++								{/each}
++								{#if extraSceneCount > 0}
++									<span
++										data-no-translate
++										class="shrink-0 rounded-md border border-border bg-[var(--voice-surface-low)] px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground"
++									>
++										+{extraSceneCount}
++									</span>
++								{/if}
++							{:else}
++								<span class="truncate text-[11.5px] text-muted-foreground">
++									{isDefault ? 'General default' : 'Manual switch'}
++								</span>
++							{/if}
++						</div>
++
++						<!-- Col 3: Fixed-Width Model Policy -->
++						<div class="hidden min-w-0 items-center @[760px]:flex">
++							{#if modelPolicy.kind === 'global'}
++								<span class="truncate text-[11.5px] text-muted-foreground">
++									Follow global
++								</span>
++							{:else if modelPolicy.kind === 'override'}
++								<span
++									data-no-translate
++									title={modelPolicy.fullDetail}
++									class="max-w-full truncate rounded-md bg-warning/15 px-2 py-0.5 font-mono text-[11px] font-medium text-[var(--voice-warning-ink)]"
++								>
++									{modelPolicy.shortLabel}
++								</span>
++							{:else if modelPolicy.kind === 'warning'}
++								<span
++									title={modelPolicy.fullDetail
++										? `${modelPolicy.warning}: ${modelPolicy.fullDetail}`
++										: modelPolicy.warning}
++									class="inline-flex max-w-full items-center gap-1 truncate rounded-md bg-destructive/12 px-2 py-0.5 text-[11px] font-medium text-destructive"
++								>
++									<AlertTriangleIcon class="size-3 shrink-0" />
++									<span class="truncate">{modelPolicy.warning}</span>
++								</span>
++							{:else if modelPolicy.kind === 'rule'}
++								<span class="truncate text-[11.5px] text-muted-foreground">
++									Find &amp; replace
++								</span>
++							{:else}
++								<span class="truncate text-[11.5px] text-muted-foreground">
++									No steps yet
++								</span>
++							{/if}
++						</div>
++
++						<!-- Col 4: Strictly Aligned Fixed-Width Actions (fits both EN and ZH without overflow) -->
++						<div class="flex shrink-0 items-center justify-end gap-1">
++							<Button
++								type="button"
++								size="sm"
++								variant={isDefault ? 'ghost' : 'outline'}
++								onclick={() => toggleDefault(t)}
++								class={cn(
++									'h-7 w-[86px] justify-center overflow-hidden rounded-lg px-2 text-[11.5px]',
++									isDefault && 'text-muted-foreground hover:text-foreground',
++								)}
++							>
++								<span class="truncate">
++									{isDefault ? 'Clear default' : 'Set default'}
++								</span>
++							</Button>
++
 +							<Button
 +								type="button"
 +								size="sm"
 +								variant="ghost"
-+								onclick={() => toggleDefault(t)}
++								onclick={() => (editingId = t.id)}
 +								class="h-7 rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground"
 +							>
-+								Disable default
++								Edit
 +							</Button>
-+						{:else}
-+							<Button
-+								type="button"
-+								size="sm"
-+								variant="outline"
-+								onclick={() => toggleDefault(t)}
-+								class="h-7 rounded-lg px-2.5 text-xs"
-+							>
-+								Set as default
-+							</Button>
-+						{/if}
 +
-+						<div class="flex items-center gap-1">
-+							<EditTransformationModal transformation={t} triggerLabel="Edit" />
 +							<Button
 +								type="button"
 +								size="icon-sm"
@@ -21574,6 +23149,7 @@ index 6397caa..3ac2148 100644
 +							>
 +								<CopyIcon class="size-3.5" />
 +							</Button>
++
 +							<Button
 +								type="button"
 +								size="icon-sm"
@@ -21587,45 +23163,70 @@ index 6397caa..3ac2148 100644
 +							</Button>
 +						</div>
 +					</div>
-+				</article>
-+			{/each}
-+
-+			<!-- Dashed Create New Mode Card -->
-+			<button
-+				type="button"
-+				onclick={() => (createOpen = true)}
-+				class="flex min-h-[180px] flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-input bg-[var(--voice-surface-low)]/55 p-6 text-center text-muted-foreground transition-colors hover:border-[var(--voice-accent)] hover:bg-card hover:text-[var(--voice-accent-ink)]"
- 			>
--				Next
--			</Button>
--		</ButtonGroup.Root>
--	</div>
-+				<span class="flex size-9 items-center justify-center rounded-xl bg-card text-foreground shadow-2xs">
-+					{#if allTransformations.length === 0}
-+						<WandSparklesIcon class="size-4" />
-+					{:else}
-+						<PlusIcon class="size-4" />
-+					{/if}
-+				</span>
-+				<span class="text-sm font-semibold text-foreground">
-+					New Polish Mode
-+				</span>
-+				<span class="max-w-xs text-xs text-muted-foreground">
-+					Customize prompt rules, choose an API model, and assign apps.
-+				</span>
-+			</button>
-+		</div>
-+	{/if}
++				{/each}
++			</div>
++		{/if}
++	</section>
  </main>
++
++<!-- Single Controlled E4 Slide-Over Editor Sheet -->
++{#if editingTransformation}
++	<EditTransformationModal
++		transformation={editingTransformation}
++		open={Boolean(editingTransformation)}
++		onOpenChange={(nextOpen) => {
++			if (!nextOpen) editingId = null;
++		}}
++		hideTrigger
++	/>
++{/if}
 diff --git a/apps/whispering/src/routes/(app)/(config)/transformations/CreateTransformationButton.svelte b/apps/whispering/src/routes/(app)/(config)/transformations/CreateTransformationButton.svelte
-index 64fee73..f99ee1d 100644
+index 64fee73..7c5a9ad 100644
 --- a/apps/whispering/src/routes/(app)/(config)/transformations/CreateTransformationButton.svelte
 +++ b/apps/whispering/src/routes/(app)/(config)/transformations/CreateTransformationButton.svelte
-@@ -13,27 +13,55 @@
+@@ -1,93 +1,232 @@
+ <script lang="ts">
++	import { goto } from '$app/navigation';
+ 	import { confirmationDialog } from '$lib/components/ConfirmationDialog.svelte';
+ 	import { Editor } from '$lib/components/transformations-editor';
+-	import { Button } from '@epicenter/ui/button';
+-	import * as Dialog from '@epicenter/ui/dialog';
+-	import { Separator } from '@epicenter/ui/separator';
+ 	import { rpc } from '$lib/query';
+-	import { generateDefaultTransformation } from '$lib/services/isomorphic/db';
+-	import { createMutation } from '@tanstack/svelte-query';
++	import {
++		generateDefaultTransformation,
++		generateDefaultTransformationStep,
++		type Transformation,
++	} from '$lib/services/isomorphic/db';
++	import { Button } from '@epicenter/ui/button';
++	import * as Sheet from '@epicenter/ui/sheet';
++	import { Spinner } from '@epicenter/ui/spinner';
++	import { cn } from '@epicenter/ui/utils';
+ 	import PlusIcon from '@lucide/svelte/icons/plus';
++	import { createMutation } from '@tanstack/svelte-query';
+ 
+ 	const createTransformation = createMutation(
  		() => rpc.db.transformations.create.options,
  	);
  
 -	let isDialogOpen = $state(false);
+-	let transformation = $state(generateDefaultTransformation());
++	function createNewModeDraft(): Transformation {
++		return {
++			...generateDefaultTransformation(),
++			steps: [
++				{
++					...generateDefaultTransformationStep(),
++					type: 'prompt_transform',
++					'prompt_transform.modelSource': 'global',
++					'prompt_transform.userPromptTemplate': '{{input}}',
++				},
++			],
++		};
++	}
++
 +	let {
 +		open = $bindable(false),
 +		label = 'New mode',
@@ -21636,18 +23237,22 @@ index 64fee73..f99ee1d 100644
 +		class?: string;
 +	} = $props();
 +
- 	let transformation = $state(generateDefaultTransformation());
++	let transformation = $state<Transformation>(createNewModeDraft());
++	let activeTab = $state<'rules' | 'test' | 'runs'>('rules');
 +	let isDirty = $state(false);
-+
+ 
+-	function promptUserConfirmLeave() {
 +	function resetAndClose() {
 +		open = false;
-+		transformation = generateDefaultTransformation();
++		transformation = createNewModeDraft();
++		activeTab = 'rules';
 +		isDirty = false;
 +	}
- 
- 	function promptUserConfirmLeave() {
++
++	function promptUserConfirmLeave(onConfirmed?: () => void) {
 +		if (!isDirty) {
 +			resetAndClose();
++			onConfirmed?.();
 +			return;
 +		}
  		confirmationDialog.open({
@@ -21657,33 +23262,83 @@ index 64fee73..f99ee1d 100644
  			onConfirm: () => {
 -				isDialogOpen = false;
 +				resetAndClose();
++				onConfirmed?.();
  			},
  		});
  	}
++
++	function handleNavigateAway(href: string) {
++		promptUserConfirmLeave(() => {
++			void goto(href);
++		});
++	}
++
++	function handleCreate() {
++		const now = new Date().toISOString();
++		const payload: Transformation = {
++			...$state.snapshot(transformation),
++			createdAt: now,
++			updatedAt: now,
++		};
++		createTransformation.mutate(payload, {
++			onSuccess: () => {
++				resetAndClose();
++				rpc.notify.success.execute({
++					title: 'Created transformation!',
++					description: 'Your transformation has been created successfully.',
++				});
++			},
++			onError: (error) => {
++				rpc.notify.error.execute({
++					title: 'Failed to create transformation!',
++					description: 'Your transformation could not be created.',
++					action: { type: 'more-details', error },
++				});
++			},
++		});
++	}
++
++	function focusTitleInput(event: Event) {
++		event.preventDefault();
++		requestAnimationFrame(() => {
++			document.getElementById('title')?.focus();
++		});
++	}
  </script>
  
 -<Dialog.Root bind:open={isDialogOpen}>
-+<Dialog.Root
-+	bind:open
-+	onOpenChange={(nextOpen) => {
-+		if (!nextOpen) {
-+			transformation = generateDefaultTransformation();
-+			isDirty = false;
+-	<Dialog.Trigger>
++<Sheet.Root
++	bind:open={
++		() => open,
++		(nextOpen) => {
++			if (!nextOpen) {
++				promptUserConfirmLeave();
++			} else {
++				open = true;
++			}
 +		}
-+	}}
++	}
 +>
- 	<Dialog.Trigger>
++	<Sheet.Trigger>
  		{#snippet child({ props })}
 -			<Button {...props}>
-+			<Button {...props} size="sm" class={className ?? 'rounded-xl'}>
- 				<PlusIcon class="size-4" />
+-				<PlusIcon class="size-4" />
 -				Create Transformation
++			<Button {...props} size="sm" class={className ?? 'h-8 rounded-lg text-xs'}>
++				<PlusIcon class="size-3.5" />
 +				{label}
  			</Button>
  		{/snippet}
- 	</Dialog.Trigger>
-@@ -42,26 +70,34 @@
- 		class="max-h-[80vh] sm:max-w-7xl"
+-	</Dialog.Trigger>
++	</Sheet.Trigger>
+ 
+-	<Dialog.Content
+-		class="max-h-[80vh] sm:max-w-7xl"
++	<Sheet.Content
++		side="right"
++		class="flex h-full w-full flex-col gap-0 bg-card p-0 sm:max-w-[660px]"
++		onOpenAutoFocus={focusTitleInput}
  		onEscapeKeydown={(e) => {
  			e.preventDefault();
 -			if (isDialogOpen) {
@@ -21699,61 +23354,385 @@ index 64fee73..f99ee1d 100644
  			}
  		}}
  	>
- 		<Dialog.Header>
+-		<Dialog.Header>
 -			<Dialog.Title>Create Transformation</Dialog.Title>
-+			<Dialog.Title>Create Polish Mode</Dialog.Title>
- 			<Separator />
- 		</Dialog.Header>
+-			<Separator />
+-		</Dialog.Header>
++		<div class="flex shrink-0 items-center justify-between gap-3 border-b border-border px-5 py-2.5 pr-12">
++			<Sheet.Title class="text-xs font-semibold text-muted-foreground">
++				Create Polish Mode
++			</Sheet.Title>
++
++			<div
++				role="tablist"
++				aria-label="Editor sections"
++				class="inline-flex items-center gap-0.5 rounded-lg bg-[var(--voice-segment-track)] p-0.5"
++			>
++				<button
++					type="button"
++					role="tab"
++					aria-selected={activeTab === 'rules'}
++					onclick={() => (activeTab = 'rules')}
++					class={cn(
++						'rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors',
++						activeTab === 'rules'
++							? 'bg-[var(--voice-segment-active)] text-foreground shadow-2xs'
++							: 'text-muted-foreground hover:text-foreground',
++					)}
++				>
++					Rules
++				</button>
++				<button
++					type="button"
++					role="tab"
++					aria-selected={activeTab === 'test'}
++					onclick={() => (activeTab = 'test')}
++					class={cn(
++						'rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors',
++						activeTab === 'test'
++							? 'bg-[var(--voice-segment-active)] text-foreground shadow-2xs'
++							: 'text-muted-foreground hover:text-foreground',
++					)}
++				>
++					Test
++				</button>
++			</div>
++		</div>
  
 -		<Editor bind:transformation />
-+		<Editor
-+			bind:transformation={
-+				() => transformation,
-+				(v) => {
-+					transformation = v;
-+					isDirty = true;
++		<div class="min-h-0 flex-1 overflow-y-auto px-5 py-5">
++			<Editor
++				bind:transformation={
++					() => transformation,
++					(v) => {
++						transformation = v;
++						isDirty = true;
++					}
 +				}
-+			}
-+		/>
++				bind:activeTab
++				showRuns={false}
++				showTabsHeader={false}
++				onNavigateAway={handleNavigateAway}
++			/>
++		</div>
  
- 		<Dialog.Footer>
+-		<Dialog.Footer>
 -			<Button variant="outline" onclick={() => (isDialogOpen = false)}>
-+			<Button variant="outline" onclick={promptUserConfirmLeave}>
++		<div class="flex shrink-0 items-center justify-end gap-2 border-t border-border bg-[var(--voice-card-bright)] px-5 py-3">
++			<Button
++				type="button"
++				variant="outline"
++				size="sm"
++				onclick={() => promptUserConfirmLeave()}
++				class="h-8 rounded-lg px-3 text-xs"
++			>
  				Cancel
  			</Button>
  			<Button
-@@ -69,8 +105,7 @@
- 				onclick={() =>
- 					createTransformation.mutate($state.snapshot(transformation), {
- 						onSuccess: () => {
+-				type="submit"
+-				onclick={() =>
+-					createTransformation.mutate($state.snapshot(transformation), {
+-						onSuccess: () => {
 -							isDialogOpen = false;
 -							transformation = generateDefaultTransformation();
-+							resetAndClose();
- 							rpc.notify.success.execute({
- 								title: 'Created transformation!',
- 								description:
+-							rpc.notify.success.execute({
+-								title: 'Created transformation!',
+-								description:
+-									'Your transformation has been created successfully.',
+-							});
+-						},
+-						onError: (error) => {
+-							rpc.notify.error.execute({
+-								title: 'Failed to create transformation!',
+-								description: 'Your transformation could not be created.',
+-								action: { type: 'more-details', error },
+-							});
+-						},
+-					})}
++				type="button"
++				size="sm"
++				onclick={handleCreate}
++				disabled={createTransformation.isPending}
++				class="h-8 rounded-lg px-3.5 text-xs"
+ 			>
++				{#if createTransformation.isPending}
++					<Spinner class="size-3.5" />
++				{/if}
+ 				Create
+ 			</Button>
+-		</Dialog.Footer>
+-	</Dialog.Content>
+-</Dialog.Root>
++		</div>
++	</Sheet.Content>
++</Sheet.Root>
 diff --git a/apps/whispering/src/routes/(app)/(config)/transformations/EditTransformationModal.svelte b/apps/whispering/src/routes/(app)/(config)/transformations/EditTransformationModal.svelte
-index c855186..659484c 100644
+index c855186..12bb34d 100644
 --- a/apps/whispering/src/routes/(app)/(config)/transformations/EditTransformationModal.svelte
 +++ b/apps/whispering/src/routes/(app)/(config)/transformations/EditTransformationModal.svelte
-@@ -21,7 +21,12 @@
+@@ -1,75 +1,119 @@
+ <script lang="ts">
++	import { goto } from '$app/navigation';
++	import { untrack } from 'svelte';
+ 	import { confirmationDialog } from '$lib/components/ConfirmationDialog.svelte';
+ 	import { PencilIcon as EditIcon } from '$lib/components/icons';
+ 	import { Editor } from '$lib/components/transformations-editor';
+-	import { Button } from '@epicenter/ui/button';
+-	import * as Modal from '@epicenter/ui/modal';
+-	import { Separator } from '@epicenter/ui/separator';
+ 	import { rpc } from '$lib/query';
+ 	import type { Transformation } from '$lib/services/isomorphic/db';
+-	import { createMutation } from '@tanstack/svelte-query';
+-	import HistoryIcon from '@lucide/svelte/icons/history';
++	import { settings } from '$lib/stores/settings.svelte';
++	import { Button } from '@epicenter/ui/button';
++	import * as Sheet from '@epicenter/ui/sheet';
+ 	import { Spinner } from '@epicenter/ui/spinner';
++	import { cn } from '@epicenter/ui/utils';
++	import CheckIcon from '@lucide/svelte/icons/check';
++	import HistoryIcon from '@lucide/svelte/icons/history';
+ 	import PlayIcon from '@lucide/svelte/icons/play';
+-	import TrashIcon from '@lucide/svelte/icons/trash';
+-	import MarkTransformationActiveButton from './MarkTransformationActiveButton.svelte';
++	import TrashIcon from '@lucide/svelte/icons/trash-2';
++	import { createMutation, createQuery } from '@tanstack/svelte-query';
+ 
+ 	const updateTransformation = createMutation(
+ 		() => rpc.db.transformations.update.options,
+ 	);
+ 
++	function cloneTransformation(t: Transformation): Transformation {
++		const snap = $state.snapshot(t);
++		return {
++			...snap,
++			steps: snap.steps.map((step) => ({
++				...step,
++				...(step._legacyInference
++					? { _legacyInference: { ...step._legacyInference } }
++					: {}),
++			})),
++		};
++	}
++
  	let {
  		transformation,
  		class: className,
 -	}: { transformation: Transformation; class?: string } = $props();
+-
+-	let isDialogOpen = $state(false);
+-
+-	/**
+-	 * A working copy of the transformation that we can safely edit.
+-	 *
+-	 * It's like a photocopy of an important document—you don't want to
+-	 * accidentally mess up the original. You edit the photocopy, submit it,
+-	 * and the original is updated. Then you get a new photocopy.
+-	 *
+-	 * Here's how it works:
+-	 * 1. We get the original transformation data
+-	 * 2. We make a copy of it (this variable)
+-	 * 3. User makes changes to the copy
+-	 * 4. When they save, we send the copy via mutation
+-	 * 5. The mutation updates the original transformation
+-	 * 6. We get the fresh original data back and make a new copy (via $derived)
+-	 */
+-	let workingCopy = $derived(
+-		// Reset the working copy when new transformation data comes in.
+-		transformation,
 +		triggerLabel,
++		open,
++		onOpenChange,
++		hideTrigger = false,
 +	}: {
 +		transformation: Transformation;
 +		class?: string;
 +		triggerLabel?: string;
++		open?: boolean;
++		onOpenChange?: (nextOpen: boolean) => void;
++		hideTrigger?: boolean;
 +	} = $props();
++
++	let internalOpen = $state(false);
++	const isControlled = $derived(open !== undefined);
++	const isDialogOpen = $derived(isControlled ? Boolean(open) : internalOpen);
++
++	function setDialogOpen(next: boolean) {
++		if (!isControlled) {
++			internalOpen = next;
++		}
++		onOpenChange?.(next);
++	}
++
++	let activeTab = $state<'rules' | 'test' | 'runs'>('rules');
++	let workingCopy = $state<Transformation>(
++		untrack(() => cloneTransformation(transformation)),
+ 	);
++	let isWorkingCopyDirty = $state(false);
++	let syncedId = $state(untrack(() => transformation.id));
++	let wasOpen = $state(false);
  
- 	let isDialogOpen = $state(false);
+-	/**
+-	 * Tracks whether the user has made changes to the working copy.
+-	 *
+-	 * Think of this like a "dirty" flag on a document - it tells us if
+-	 * the user has made edits that haven't been saved yet.
+-	 *
+-	 * How it works:
+-	 * - Starts as false when we get fresh data from the upstream transformation
+-	 * - Becomes true as soon as the user edits anything
+-	 * - Goes back to false when they save or when fresh data comes in
+-	 *
+-	 * We use this to:
+-	 * - Show confirmation dialogs before closing unsaved work
+-	 * - Disable the save button when there's nothing to save
+-	 * - Reset the working copy when new data arrives
+-	 */
+-	let isWorkingCopyDirty = $derived.by(() => {
+-		// Reset dirty flag when new transformation data comes in
+-		transformation;
+-		return false;
++	// Sync workingCopy safely: NEVER overwrite dirty user edits when TanStack Query
++	// refetches on window focus (Alt+Tab) or after a Test run invalidation.
++	$effect(() => {
++		const current = transformation;
++		const openNow = isDialogOpen;
++		const idChanged = current.id !== syncedId;
++		const justOpened = openNow && !wasOpen;
++		wasOpen = openNow;
++
++		if (idChanged) {
++			syncedId = current.id;
++			workingCopy = cloneTransformation(current);
++			isWorkingCopyDirty = false;
++			activeTab = 'rules';
++		} else if (justOpened) {
++			workingCopy = cloneTransformation(current);
++			isWorkingCopyDirty = false;
++			activeTab = 'rules';
++		} else if (!isWorkingCopyDirty) {
++			workingCopy = cloneTransformation(current);
++		}
+ 	});
  
-@@ -91,16 +96,28 @@
- <Modal.Root bind:open={isDialogOpen}>
- 	<Modal.Trigger>
- 		{#snippet child({ props })}
+-	function promptUserConfirmLeave() {
++	const runsQuery = createQuery(() => ({
++		...rpc.db.runs.getByTransformationId(() => transformation.id).options,
++		enabled: isDialogOpen && Boolean(transformation.id),
++	}));
++	const runsCount = $derived(runsQuery.data?.length ?? 0);
++
++	const isDefaultMode = $derived(
++		settings.value['transformations.selectedTransformationId'] ===
++			transformation.id,
++	);
++
++	function toggleDefaultMode() {
++		settings.updateKey(
++			'transformations.selectedTransformationId',
++			isDefaultMode ? null : transformation.id,
++		);
++	}
++
++	function promptUserConfirmLeave(onConfirmed?: () => void) {
+ 		if (!isWorkingCopyDirty) {
+-			isDialogOpen = false;
++			setDialogOpen(false);
++			onConfirmed?.();
+ 			return;
+ 		}
+ 
+@@ -78,34 +122,133 @@
+ 			description: 'You have unsaved changes. Are you sure you want to leave?',
+ 			confirm: { text: 'Leave' },
+ 			onConfirm: () => {
+-				// Reset working copy and dirty flag
+-				workingCopy = transformation;
++				workingCopy = cloneTransformation(transformation);
+ 				isWorkingCopyDirty = false;
++				setDialogOpen(false);
++				onConfirmed?.();
++			},
++		});
++	}
+ 
+-				isDialogOpen = false;
++	function handleNavigateAway(href: string) {
++		promptUserConfirmLeave(() => {
++			void goto(href);
++		});
++	}
++
++	function handleDelete() {
++		confirmationDialog.open({
++			title: 'Delete polish mode?',
++			description: `Delete "${transformation.title || transformation.id}"? This action cannot be undone.`,
++			confirm: { text: 'Delete', variant: 'destructive' },
++			onConfirm: async () => {
++				const { error } = await rpc.db.transformations.delete.execute(
++					$state.snapshot(transformation),
++				);
++				if (error) {
++					rpc.notify.error.execute({
++						title: 'Failed to delete transformation!',
++						description: 'Your transformation could not be deleted.',
++						action: { type: 'more-details', error },
++					});
++					throw error;
++				}
++				if (isDefaultMode) {
++					settings.updateKey('transformations.selectedTransformationId', null);
++				}
++				isWorkingCopyDirty = false;
++				setDialogOpen(false);
++				rpc.notify.success.execute({
++					title: 'Deleted transformation!',
++					description: 'Your transformation has been deleted successfully.',
++				});
+ 			},
+ 		});
+ 	}
++
++	function handleSave() {
++		updateTransformation.mutate($state.snapshot(workingCopy), {
++			onSuccess: () => {
++				isWorkingCopyDirty = false;
++				rpc.notify.success.execute({
++					title: 'Updated transformation!',
++					description: 'Your transformation has been updated successfully.',
++				});
++				setDialogOpen(false);
++			},
++			onError: (error) => {
++				rpc.notify.error.execute({
++					title: 'Failed to update transformation!',
++					description: 'Your transformation could not be updated.',
++					action: { type: 'more-details', error },
++				});
++			},
++		});
++	}
++
++	function focusInitialField(event: Event) {
++		event.preventDefault();
++		requestAnimationFrame(() => {
++			const promptEl = document.querySelector<HTMLElement>(
++				'[data-primary-prompt]',
++			);
++			const titleEl = document.getElementById('title');
++			if (!workingCopy.title.trim() && titleEl) {
++				titleEl.focus();
++			} else if (promptEl) {
++				promptEl.focus();
++			} else {
++				titleEl?.focus();
++			}
++		});
++	}
+ </script>
+ 
+-<Modal.Root bind:open={isDialogOpen}>
+-	<Modal.Trigger>
+-		{#snippet child({ props })}
 -			<Button
 -				{...props}
 -				tooltip="Edit transformation, test transformation, and view run history"
@@ -21764,40 +23743,273 @@ index c855186..659484c 100644
 -				<PlayIcon class="size-4" />
 -				<HistoryIcon class="size-4" />
 -			</Button>
-+			{#if triggerLabel}
-+				<Button
-+					{...props}
-+					size="sm"
-+					variant="secondary"
-+					class={className ?? 'h-7 gap-1.5 rounded-lg px-2.5 text-xs'}
-+				>
-+					<EditIcon class="size-3.5" />
-+					<span>{triggerLabel}</span>
-+				</Button>
-+			{:else}
-+				<Button
-+					{...props}
-+					tooltip="Edit transformation, test transformation, and view run history"
-+					variant="ghost"
-+					class={className}
-+				>
-+					<EditIcon class="size-4" />
-+					<PlayIcon class="size-4" />
-+					<HistoryIcon class="size-4" />
-+				</Button>
-+			{/if}
- 		{/snippet}
- 	</Modal.Trigger>
- 
-@@ -120,7 +137,7 @@
+-		{/snippet}
+-	</Modal.Trigger>
+-
+-	<Modal.Content
+-		class="max-h-[80vh] sm:max-w-7xl"
++<Sheet.Root
++	bind:open={
++		() => isDialogOpen,
++		(next) => {
++			if (!next) {
++				promptUserConfirmLeave();
++			} else {
++				setDialogOpen(true);
++			}
++		}
++	}
++>
++	{#if !hideTrigger}
++		<Sheet.Trigger>
++			{#snippet child({ props })}
++				{#if triggerLabel}
++					<Button
++						{...props}
++						size="sm"
++						variant="secondary"
++						class={className ?? 'h-7 gap-1.5 rounded-lg px-2.5 text-xs'}
++					>
++						<EditIcon class="size-3.5" />
++						<span>{triggerLabel}</span>
++					</Button>
++				{:else}
++					<Button
++						{...props}
++						tooltip="Edit transformation, test transformation, and view run history"
++						variant="ghost"
++						class={className}
++					>
++						<EditIcon class="size-4" />
++						<PlayIcon class="size-4" />
++						<HistoryIcon class="size-4" />
++					</Button>
++				{/if}
++			{/snippet}
++		</Sheet.Trigger>
++	{/if}
++
++	<Sheet.Content
++		side="right"
++		class="flex h-full w-full flex-col gap-0 bg-card p-0 sm:max-w-[660px]"
++		onOpenAutoFocus={focusInitialField}
+ 		onEscapeKeydown={(e) => {
+ 			e.preventDefault();
+ 			if (isDialogOpen) {
+@@ -119,87 +262,140 @@
+ 			}
  		}}
  	>
- 		<Modal.Header>
+-		<Modal.Header>
 -			<Modal.Title>Transformation Settings</Modal.Title>
-+			<Modal.Title>Polish Mode Settings</Modal.Title>
- 			<Separator />
- 		</Modal.Header>
- 
+-			<Separator />
+-		</Modal.Header>
+-
+-		<Editor
+-			bind:transformation={
+-				() => workingCopy,
+-				(v) => {
+-					workingCopy = v;
+-					isWorkingCopyDirty = true;
+-				}
+-			}
+-		/>
+-
+-		<Modal.Footer>
+-			<Button
+-				onclick={() => {
+-					confirmationDialog.open({
+-						title: 'Delete transformation',
+-						description: 'Are you sure? This action cannot be undone.',
+-						confirm: { text: 'Delete', variant: 'destructive' },
+-						onConfirm: async () => {
+-							const { error } = await rpc.db.transformations.delete.execute(
+-								$state.snapshot(transformation),
+-							);
+-							if (error) {
+-								rpc.notify.error.execute({
+-									title: 'Failed to delete transformation!',
+-									description: 'Your transformation could not be deleted.',
+-									action: { type: 'more-details', error },
+-								});
+-								throw error;
+-							}
+-							isDialogOpen = false;
+-							rpc.notify.success.execute({
+-								title: 'Deleted transformation!',
+-								description:
+-									'Your transformation has been deleted successfully.',
+-							});
+-						},
+-					});
+-				}}
+-				variant="destructive"
++		<!-- Calm Top Header aligned vertically with Sheet close × (top-4 / y=24px) -->
++		<div class="flex shrink-0 items-center justify-between gap-3 border-b border-border px-5 py-2.5 pr-12">
++			<Sheet.Title class="text-xs font-semibold text-muted-foreground">
++				Edit Polish Mode
++			</Sheet.Title>
++
++			<div
++				role="tablist"
++				aria-label="Editor sections"
++				class="inline-flex items-center gap-0.5 rounded-lg bg-[var(--voice-segment-track)] p-0.5"
+ 			>
+-				<TrashIcon class="size-4" />
+-				Delete
+-			</Button>
++				<button
++					type="button"
++					role="tab"
++					aria-selected={activeTab === 'rules'}
++					onclick={() => (activeTab = 'rules')}
++					class={cn(
++						'rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors',
++						activeTab === 'rules'
++							? 'bg-[var(--voice-segment-active)] text-foreground shadow-2xs'
++							: 'text-muted-foreground hover:text-foreground',
++					)}
++				>
++					Rules
++				</button>
++				<button
++					type="button"
++					role="tab"
++					aria-selected={activeTab === 'test'}
++					onclick={() => (activeTab = 'test')}
++					class={cn(
++						'rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors',
++						activeTab === 'test'
++							? 'bg-[var(--voice-segment-active)] text-foreground shadow-2xs'
++							: 'text-muted-foreground hover:text-foreground',
++					)}
++				>
++					Test
++				</button>
++				<button
++					type="button"
++					role="tab"
++					aria-selected={activeTab === 'runs'}
++					onclick={() => (activeTab = 'runs')}
++					class={cn(
++						'inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors',
++						activeTab === 'runs'
++							? 'bg-[var(--voice-segment-active)] text-foreground shadow-2xs'
++							: 'text-muted-foreground hover:text-foreground',
++					)}
++				>
++					<span>Runs</span>
++					{#if runsCount > 0}
++						<span data-no-translate class="font-mono text-[10.5px] opacity-75">
++							{runsCount}
++						</span>
++					{/if}
++				</button>
++			</div>
++		</div>
++
++		<!-- Single Scrollable E4 Editor Body (zero nested overflow clipping) -->
++		<div class="min-h-0 flex-1 overflow-y-auto px-5 py-5">
++			<Editor
++				bind:transformation={
++					() => workingCopy,
++					(v) => {
++						workingCopy = v;
++						isWorkingCopyDirty = true;
++					}
++				}
++				bind:activeTab
++				showTabsHeader={false}
++				onNavigateAway={handleNavigateAway}
++			/>
++		</div>
++
++		<!-- Clean Sticky Footer -->
++		<div class="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-[var(--voice-card-bright)] px-5 py-3">
++			<div class="flex items-center gap-1.5">
++				<Button
++					type="button"
++					variant="ghost"
++					size="sm"
++					onclick={handleDelete}
++					class="h-8 gap-1.5 rounded-lg px-2.5 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
++				>
++					<TrashIcon class="size-3.5" />
++					Delete
++				</Button>
++				<Button
++					type="button"
++					variant="ghost"
++					size="sm"
++					onclick={toggleDefaultMode}
++					class={cn(
++						'h-8 gap-1.5 rounded-lg px-2.5 text-xs',
++						isDefaultMode
++							? 'text-[var(--voice-accent-ink)]'
++							: 'text-muted-foreground hover:text-foreground',
++					)}
++				>
++					{#if isDefaultMode}
++						<CheckIcon class="size-3.5" />
++						<span>Default</span>
++					{:else}
++						<span>Set as default</span>
++					{/if}
++				</Button>
++			</div>
++
+ 			<div class="flex items-center gap-2">
+-				<MarkTransformationActiveButton {transformation} />
+-				<Button variant="outline" onclick={() => promptUserConfirmLeave()}>
+-					Close
++				<Button
++					type="button"
++					variant="outline"
++					size="sm"
++					onclick={() => promptUserConfirmLeave()}
++					class="h-8 rounded-lg px-3 text-xs"
++				>
++					Cancel
+ 				</Button>
+ 				<Button
+-					onclick={() => {
+-						updateTransformation.mutate($state.snapshot(workingCopy), {
+-							onSuccess: () => {
+-								rpc.notify.success.execute({
+-									title: 'Updated transformation!',
+-									description:
+-										'Your transformation has been updated successfully.',
+-								});
+-								isDialogOpen = false;
+-							},
+-							onError: (error) => {
+-								rpc.notify.error.execute({
+-									title: 'Failed to update transformation!',
+-									description: 'Your transformation could not be updated.',
+-									action: { type: 'more-details', error },
+-								});
+-							},
+-						});
+-					}}
++					type="button"
++					size="sm"
++					onclick={handleSave}
+ 					disabled={updateTransformation.isPending || !isWorkingCopyDirty}
++					class="h-8 rounded-lg px-3.5 text-xs"
+ 				>
+ 					{#if updateTransformation.isPending}
+-						<Spinner />
++						<Spinner class="size-3.5" />
+ 					{/if}
+ 					Save
+ 				</Button>
+ 			</div>
+-		</Modal.Footer>
+-	</Modal.Content>
+-</Modal.Root>
++		</div>
++	</Sheet.Content>
++</Sheet.Root>
 diff --git a/apps/whispering/src/routes/(app)/+layout.svelte b/apps/whispering/src/routes/(app)/+layout.svelte
 index 8b6e691..907538b 100644
 --- a/apps/whispering/src/routes/(app)/+layout.svelte
@@ -21917,10 +24129,10 @@ index 8b6e691..907538b 100644
  			{@render children()}
  		</AppLayout>
 diff --git a/apps/whispering/src/routes/(app)/+page.svelte b/apps/whispering/src/routes/(app)/+page.svelte
-index b056c22..ce9ab03 100644
+index b056c22..516c536 100644
 --- a/apps/whispering/src/routes/(app)/+page.svelte
 +++ b/apps/whispering/src/routes/(app)/+page.svelte
-@@ -1,7 +1,7 @@
+@@ -1,26 +1,43 @@
  <script lang="ts">
  	import { commandCallbacks } from '$lib/commands';
 -	import NavItems from '$lib/components/NavItems.svelte';
@@ -21929,8 +24141,9 @@ index b056c22..ce9ab03 100644
 +	import TextPreviewDialog from '$lib/components/copyable/TextPreviewDialog.svelte';
  	import {
  		CompressionSelector,
++		PolishModelSelector,
  		TranscriptionSelector,
-@@ -9,18 +9,25 @@
+-		TransformationSelector,
  	} from '$lib/components/settings';
  	import ManualDeviceSelector from '$lib/components/settings/selectors/ManualDeviceSelector.svelte';
  	import VadDeviceSelector from '$lib/components/settings/selectors/VadDeviceSelector.svelte';
@@ -21952,6 +24165,16 @@ index b056c22..ce9ab03 100644
 +		getSelectedTranscriptionService,
 +		isTranscriptionServiceConfigured,
 +	} from '$lib/settings/transcription-validation';
++	import {
++		findCardAndModel,
++		formatModelDisplayLabel,
++		getProviderPreset,
++		isLoopbackUrl,
++	} from '$lib/services/isomorphic/providers';
++	import {
++		ensureProvidersMigrated,
++		providers,
++	} from '$lib/stores/providers.svelte';
  	import { settings } from '$lib/stores/settings.svelte';
 +	import { transcriptionProfiles } from '$lib/stores/transcription-profiles.svelte';
 +	import { vadRecorder } from '$lib/stores/vad-recorder.svelte';
@@ -21963,7 +24186,7 @@ index b056c22..ce9ab03 100644
  	import {
  		ACCEPT_AUDIO,
  		ACCEPT_VIDEO,
-@@ -28,37 +35,278 @@
+@@ -28,37 +45,353 @@
  		MEGABYTE,
  	} from '@epicenter/ui/file-drop-zone';
  	import * as Kbd from '@epicenter/ui/kbd';
@@ -22004,7 +24227,8 @@ index b056c22..ce9ab03 100644
 +		...rpc.recorder.enumerateDevices.options,
 +		enabled: isDesktop && settings.value['recording.method'] !== 'navigator',
 +	}));
-+
+ 
+-	const latestRecording = $derived(latestRecordingQuery.data);
 +	const allRecordings = $derived(allRecordingsQuery.data ?? []);
 +	// Prefer the newest recording if transcribing or non-empty; otherwise surface the latest recording with actual text.
 +	const featuredRecording = $derived.by(() => {
@@ -22034,8 +24258,7 @@ index b056c22..ce9ab03 100644
 +	const enabledDictionaryCount = $derived(
 +		(dictionaryQuery.data?.entries ?? []).filter((e) => e.enabled).length,
 +	);
- 
--	const latestRecording = $derived(latestRecordingQuery.data);
++
 +	const latestRunQuery = createQuery(() => ({
 +		...rpc.db.runs.getLatestByRecordingId(() => latestRecording?.id ?? '')
 +			.options,
@@ -22147,6 +24370,81 @@ index b056c22..ce9ab03 100644
 +	const selectedTransformation = $derived(
 +		transformations.find((t) => t.id === selectedTransformationId) ?? null,
 +	);
++	const isPolishEnabled = $derived(
++		transformationsQuery.isPending
++			? Boolean(selectedTransformationId)
++			: Boolean(selectedTransformation),
++	);
++
++	const primaryPolishInfo = $derived.by(() => {
++		const ref = providers.value.activePolishModel;
++		if (!ref) return null;
++		const found = findCardAndModel(providers.value.cards, ref);
++		if (!found) return null;
++		const preset = getProviderPreset(found.card.presetId);
++		const keyOptional =
++			Boolean(preset?.apiKeyOptional) || isLoopbackUrl(found.card.baseUrl);
++		const hasBaseUrl = Boolean(found.card.baseUrl.trim());
++		const hasKey = keyOptional || Boolean(found.card.apiKey.trim());
++		const hasModel = Boolean(found.model);
++		const ready = found.card.enabled && hasBaseUrl && hasKey && hasModel;
++		const issue = !found.card.enabled
++			? 'Provider disabled'
++			: !hasModel
++				? 'Model removed'
++				: !hasBaseUrl
++					? 'Base URL not set'
++					: !hasKey
++						? 'API key required'
++						: null;
++		return {
++			cardName: found.card.name,
++			modelLabel: found.model
++				? formatModelDisplayLabel(found.model)
++				: ref.modelId,
++			enabled: found.card.enabled,
++			ready,
++			issue,
++		};
++	});
++
++	const fallbackPolishInfo = $derived.by(() => {
++		const ref = providers.value.fallbackPolishModel;
++		if (!ref) return null;
++		const found = findCardAndModel(providers.value.cards, ref);
++		if (!found || !found.card.enabled || !found.model) return null;
++		const preset = getProviderPreset(found.card.presetId);
++		const keyOptional =
++			Boolean(preset?.apiKeyOptional) || isLoopbackUrl(found.card.baseUrl);
++		const hasCredentials = Boolean(
++			found.card.baseUrl.trim() && (keyOptional || found.card.apiKey.trim()),
++		);
++		if (!hasCredentials) return null;
++		return {
++			cardName: found.card.name,
++			modelLabel: formatModelDisplayLabel(found.model),
++		};
++	});
++
++	const polishDotClass = $derived.by(() => {
++		if (!isPolishEnabled) return 'bg-muted-foreground/65';
++		if (primaryPolishInfo?.ready) return 'bg-emerald-500';
++		return 'bg-destructive';
++	});
++
++	const polishSubtitleTitle = $derived.by(() => {
++		if (!isPolishEnabled) return 'Polish paused · Raw text';
++		if (primaryPolishInfo?.issue) {
++			return `${primaryPolishInfo.cardName} · ${primaryPolishInfo.issue}`;
++		}
++		if (primaryPolishInfo && fallbackPolishInfo) {
++			return `${primaryPolishInfo.cardName} · Fallback ${fallbackPolishInfo.cardName} / ${fallbackPolishInfo.modelLabel}`;
++		}
++		if (primaryPolishInfo) {
++			return `${primaryPolishInfo.cardName} · Post-Processing`;
++		}
++		return 'Configure API model';
++	});
 +	$effect(() => {
 +		if (selectedTransformationId) {
 +			lastTransformationId.value = selectedTransformationId;
@@ -22247,7 +24545,7 @@ index b056c22..ce9ab03 100644
  	const AUDIO_EXTENSIONS = [
  		'mp3',
  		'wav',
-@@ -81,10 +329,8 @@
+@@ -81,11 +414,10 @@
  		'm4v',
  	] as const;
  
@@ -22256,9 +24554,11 @@ index b056c22..ce9ab03 100644
  
 -	// Set up desktop drag and drop listener
  	onMount(async () => {
++		void ensureProvidersMigrated();
  		if (!window.__TAURI_INTERNALS__) return;
  		try {
-@@ -106,7 +352,6 @@
+ 			const { getCurrentWebview } = await import('@tauri-apps/api/webview');
+@@ -106,7 +438,6 @@
  					if (event.payload.type !== 'drop' || event.payload.paths.length === 0)
  						return;
  
@@ -22266,7 +24566,7 @@ index b056c22..ce9ab03 100644
  					const pathResults = await Promise.all(
  						event.payload.paths.map(async (path) => ({
  							path,
-@@ -119,7 +364,7 @@
+@@ -119,7 +450,7 @@
  
  					if (validPaths.length === 0) {
  						rpc.notify.warning.execute({
@@ -22275,7 +24575,7 @@ index b056c22..ce9ab03 100644
  							description: 'Please drop audio or video files',
  						});
  						return;
-@@ -127,13 +372,12 @@
+@@ -127,13 +458,12 @@
  
  					await settings.switchRecordingMode('upload');
  
@@ -22290,7 +24590,7 @@ index b056c22..ce9ab03 100644
  							description: error.message,
  						});
  						return;
-@@ -146,7 +390,7 @@
+@@ -146,7 +476,7 @@
  			);
  		} catch (error) {
  			rpc.notify.error.execute({
@@ -22299,7 +24599,7 @@ index b056c22..ce9ab03 100644
  				description: `${error}`,
  			});
  		}
-@@ -154,7 +398,6 @@
+@@ -154,7 +484,6 @@
  
  	onDestroy(() => {
  		unlistenDragDrop?.();
@@ -22307,7 +24607,7 @@ index b056c22..ce9ab03 100644
  		if (latestRecording?.id) {
  			services.db.recordings.revokeAudioUrl(latestRecording.id);
  		}
-@@ -162,247 +405,421 @@
+@@ -162,247 +491,452 @@
  </script>
  
  <svelte:head>
@@ -22401,7 +24701,7 @@ index b056c22..ce9ab03 100644
 +				<TranscriptionSelector class="size-7 shrink-0" />
 +			</div>
 +
-+			<!-- Pill 2: AI Post-Processing -->
++			<!-- Pill 2: Global AI Polish Model (reuses Pill 1 anatomy) -->
 +			<div
 +				class="voice-tonal-pill flex items-center justify-between gap-2 px-3.5 py-2.5"
  			>
@@ -22421,26 +24721,50 @@ index b056c22..ce9ab03 100644
 -						variant="ghost"
 -						size="icon"
 -						style="view-transition-name: {viewTransition.global.cancel};"
-+				<div class="min-w-0">
-+					<p
-+						class={cn(
-+							'truncate text-xs font-semibold leading-tight',
-+							selectedTransformation
-+								? 'text-foreground'
-+								: 'text-muted-foreground',
-+						)}
-+						title={selectedTransformation?.title || 'Raw transcript only'}
-+						data-no-translate={selectedTransformation ? '' : undefined}
- 					>
+-					>
 -						🚫
 -					</Button>
-+						{selectedTransformation
-+							? selectedTransformation.title || selectedTransformation.id
-+							: 'Raw transcript only'}
-+					</p>
-+					<p class="truncate text-[11px] leading-tight text-muted-foreground">
-+						Post-Processing
-+					</p>
++				<div class="flex min-w-0 items-center gap-2.5">
++					<span class={cn('size-2 shrink-0 rounded-full', polishDotClass)}></span>
++					<div class="min-w-0">
++						<p
++							class={cn(
++								'truncate text-xs font-semibold leading-tight',
++								isPolishEnabled && primaryPolishInfo?.enabled
++									? 'text-foreground'
++									: 'text-muted-foreground',
++							)}
++							title={primaryPolishInfo
++								? `${primaryPolishInfo.cardName} · ${primaryPolishInfo.modelLabel}`
++								: 'No polish model'}
++							data-no-translate={primaryPolishInfo ? '' : undefined}
++						>
++							{primaryPolishInfo
++								? primaryPolishInfo.modelLabel
++								: 'No polish model'}
++						</p>
++						<p
++							class={cn(
++								'truncate text-[11px] leading-tight',
++								isPolishEnabled && primaryPolishInfo?.issue
++									? 'text-[var(--voice-warning-ink)]'
++									: 'text-muted-foreground',
++							)}
++							title={polishSubtitleTitle}
++						>
++							{#if !isPolishEnabled}
++								<span>Polish paused · Raw text</span>
++							{:else if primaryPolishInfo?.issue}
++								<span>{primaryPolishInfo.issue}</span>
++							{:else if primaryPolishInfo && fallbackPolishInfo}
++								<span data-no-translate>{primaryPolishInfo.cardName}</span><span data-no-translate class="mx-1 opacity-45">·</span><span>Fallback</span><span data-no-translate class="ml-1">{fallbackPolishInfo.modelLabel}</span>
++							{:else if primaryPolishInfo}
++								<span data-no-translate>{primaryPolishInfo.cardName}</span><span data-no-translate class="mx-1 opacity-45">·</span><span>Post-Processing</span>
++							{:else}
++								<span>Configure API model</span>
++							{/if}
++						</p>
++					</div>
  				</div>
 -			{:else}
 -				<div class="absolute -right-32 bottom-4 flex items-center gap-0.5">
@@ -22450,12 +24774,20 @@ index b056c22..ce9ab03 100644
 -					<TransformationSelector />
 +				<div class="flex shrink-0 items-center gap-1">
 +					<Switch
-+						checked={!!selectedTransformation}
++						checked={isPolishEnabled}
 +						disabled={transformations.length === 0}
 +						onCheckedChange={togglePostProcessing}
 +						aria-label="Toggle post-processing"
 +					/>
-+					<TransformationSelector class="size-7" />
++					<PolishModelSelector
++						class="size-7 shrink-0"
++						paused={!isPolishEnabled}
++						onSelectModel={() => {
++							if (!isPolishEnabled && transformations.length > 0) {
++								togglePostProcessing(true);
++							}
++						}}
++					/>
  				</div>
 -			{/if}
 -		</div>

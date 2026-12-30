@@ -47,7 +47,7 @@
 </script>
 
 {#if recent.length > 0}
-	<section class="bg-muted/30 space-y-2 rounded-lg border p-3 text-sm">
+	<section class="space-y-2 rounded-2xl border border-border bg-card px-4 py-3 text-xs">
 		<div class="flex items-center justify-between gap-2">
 			<div class="flex items-center gap-2">
 				<strong>Recent learning activity</strong>

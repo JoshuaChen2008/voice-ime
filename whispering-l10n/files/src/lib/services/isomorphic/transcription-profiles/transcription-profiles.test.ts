@@ -15,6 +15,7 @@ import {
 	parseTranscriptionProfileRegistry,
 	planLocalModelSync,
 	planTranscriptionProfileMigration,
+	resolveModelLedHealth,
 	testTranscriptionProfileConnection,
 	TRANSCRIPTION_PRESETS,
 	transcriptionProfileMutations,
@@ -451,5 +452,96 @@ describe('transcription-profiles deep module', () => {
 			},
 		});
 		expect(abortedRes.ok).toBe(false);
+	});
+
+	test('resolveModelLedHealth maps healthy running/configured models to ready and missing/stopped/unconfigured to missing', () => {
+		// Desktop local Speaches: running with loaded model -> ready (green)
+		expect(
+			resolveModelLedHealth({
+				isDesktop: true,
+				isLocalSpeaches: true,
+				isConfigured: true,
+				selectedModelId: 'qwen3-asr-1.7b',
+				asrStatus: {
+					state: 'running',
+					loadedModel: 'Qwen3-ASR-1.7B-Q8_0.gguf',
+					availableModels: ['Qwen3-ASR-1.7B-Q8_0.gguf'],
+				},
+			}),
+		).toBe('ready');
+
+		// Desktop local Speaches: running in standby with selected model on disk -> ready (green)
+		expect(
+			resolveModelLedHealth({
+				isDesktop: true,
+				isLocalSpeaches: true,
+				isConfigured: true,
+				selectedModelId: 'qwen3-asr-1.7b',
+				asrStatus: {
+					state: 'running',
+					loadedModel: null,
+					availableModels: ['Qwen3-ASR-1.7B-Q8_0.gguf'],
+				},
+			}),
+		).toBe('ready');
+
+		// Desktop local Speaches: selected model missing on disk -> missing (red)
+		expect(
+			resolveModelLedHealth({
+				isDesktop: true,
+				isLocalSpeaches: true,
+				isConfigured: true,
+				selectedModelId: 'cohere-transcribe-2.0',
+				asrStatus: {
+					state: 'running',
+					loadedModel: null,
+					availableModels: ['Qwen3-ASR-1.7B-Q8_0.gguf'],
+				},
+			}),
+		).toBe('missing');
+
+		// Desktop local Speaches: stopped / error / empty models -> missing (red)
+		expect(
+			resolveModelLedHealth({
+				isDesktop: true,
+				isLocalSpeaches: true,
+				isConfigured: true,
+				selectedModelId: 'qwen3-asr-1.7b',
+				asrStatus: {
+					state: 'stopped',
+					loadedModel: null,
+					availableModels: ['Qwen3-ASR-1.7B-Q8_0.gguf'],
+				},
+			}),
+		).toBe('missing');
+		expect(
+			resolveModelLedHealth({
+				isDesktop: true,
+				isLocalSpeaches: true,
+				isConfigured: true,
+				selectedModelId: 'qwen3-asr-1.7b',
+				asrStatus: {
+					state: 'running',
+					loadedModel: null,
+					availableModels: [],
+				},
+			}),
+		).toBe('missing');
+
+		// Cloud / offline services follow configuration status
+		expect(
+			resolveModelLedHealth({
+				isDesktop: true,
+				isLocalSpeaches: false,
+				isConfigured: true,
+			}),
+		).toBe('ready');
+		expect(
+			resolveModelLedHealth({
+				isDesktop: true,
+				isLocalSpeaches: false,
+				isConfigured: false,
+			}),
+		).toBe('missing');
 	});
 });

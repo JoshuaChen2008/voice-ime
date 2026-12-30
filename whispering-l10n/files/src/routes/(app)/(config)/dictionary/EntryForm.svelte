@@ -16,6 +16,7 @@
 	import { Badge } from '@epicenter/ui/badge';
 	import { Button } from '@epicenter/ui/button';
 	import { Input } from '@epicenter/ui/input';
+	import * as Select from '@epicenter/ui/select';
 	import { Switch } from '@epicenter/ui/switch';
 	import { untrack } from 'svelte';
 	import { rpc } from '$lib/query';
@@ -32,6 +33,10 @@
 	let pinned = $state(initial?.pinned ?? false);
 	let saving = $state(false);
 	let error = $state('');
+
+	const categoryOptions = Object.entries(categories) as Array<
+		[HotwordCategory, string]
+	>;
 
 	function aliasEvidenceFor(alias: string) {
 		return entry?.aliasEvidence?.find(
@@ -52,6 +57,7 @@
 	async function save(event: SubmitEvent) {
 		event.preventDefault();
 		if (saving || !term.trim()) return;
+		error = '';
 		saving = true;
 		const fields = {
 			term: term.trim(),
@@ -84,91 +90,143 @@
 	}
 </script>
 
-<form class="space-y-3 text-sm" onsubmit={save}>
-	<div
-		class={entry
-			? 'grid gap-3'
-			: 'grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1.3fr_auto_1fr_auto]'}
-	>
-		<label class="grid gap-1.5"
-			><span>Term</span><Input
+<form class="space-y-4 text-sm" onsubmit={save}>
+	<div class="grid gap-3.5">
+		<label class="grid gap-1.5">
+			<span class="text-xs font-medium text-foreground">Term</span>
+			<Input
 				required
+				autofocus
 				bind:value={term}
+				oninput={() => (error = '')}
 				placeholder="Correct spelling"
-			/></label
-		>
-		<label class="grid gap-1.5"
-			><span>Aliases</span><Input
+				class="rounded-xl"
+			/>
+		</label>
+
+		<label class="grid gap-1.5">
+			<span class="text-xs font-medium text-foreground">Aliases</span>
+			<Input
 				bind:value={aliases}
 				placeholder="Separate with commas or 、"
-			/></label
-		>
-		<label class="grid gap-1.5"
-			><span>Category</span>
-			<select
-				class="border-input bg-background h-9 rounded-md border px-3 shadow-xs"
-				bind:value={category}
-			>
-				{#each Object.entries(categories) as [key, label]}
-					<option value={key}>{label}</option>
-				{/each}
-			</select>
+				class="rounded-xl"
+			/>
 		</label>
-		<label class="grid gap-1.5"
-			><span>Note</span><Input
-				bind:value={note}
-				placeholder="Optional context"
-			/></label
-		>
-		{#if entry}
-			<div class="flex flex-wrap items-center gap-6">
-				<label class="flex items-center gap-2"
-					><Switch bind:checked={enabled} /><span>Enabled</span></label
+
+		<div class="grid gap-3 sm:grid-cols-[150px_1fr]">
+			<div class="grid gap-1.5">
+				<span class="text-xs font-medium text-foreground">Category</span>
+				<Select.Root
+					type="single"
+					value={category}
+					onValueChange={(v) => {
+						if (v && v in categories) {
+							category = v as HotwordCategory;
+						}
+					}}
 				>
-				<label class="flex items-center gap-2"
-					><Switch bind:checked={pinned} /><span>Pinned</span></label
-				>
-				<div class="text-muted-foreground flex gap-2 text-xs">
-					<span>Edit votes: {entry.userVotes ?? 0}</span>
-					<span>·</span>
-					<span>Rejections: {entry.rejections ?? 0}</span>
-				</div>
+					<Select.Trigger class="w-full rounded-xl">
+						{categories[category]}
+					</Select.Trigger>
+					<Select.Content>
+						{#each categoryOptions as [key, label] (key)}
+							<Select.Item value={key} {label} />
+						{/each}
+					</Select.Content>
+				</Select.Root>
 			</div>
-			{#if entry.aliases.length > 0}
-				<div class="space-y-2 rounded-md border p-2.5">
-					<div class="text-xs font-medium">Per-alias auto-apply rules</div>
-					{#each entry.aliases as alias (alias)}
-						{@const ev = aliasEvidenceFor(alias)}
-						<div class="flex items-center justify-between gap-2 text-xs">
-							<div class="flex items-center gap-1.5">
-								<span data-no-translate class="font-medium">{alias}</span>
-								<span class="text-muted-foreground">→</span>
-								<span data-no-translate>{entry.term}</span>
-								{#if ev?.userVotes}
-									<Badge variant="outline">{ev.userVotes} edits</Badge>
-								{/if}
-								{#if ev?.rejections}
-									<Badge variant="outline">{ev.rejections}× rejected</Badge>
-								{/if}
-							</div>
-							<Switch
-								checked={Boolean(ev?.autoApply && ev.rejections === 0)}
-								aria-label={`Auto-apply ${alias}`}
-								onCheckedChange={(checked) =>
-									void toggleAliasAutoApply(alias, checked)}
-							/>
-						</div>
-					{/each}
-				</div>
-			{/if}
-		{/if}
-		<div class="flex justify-end gap-2">
-			{#if entry}<Button variant="outline" onclick={onClose}>Cancel</Button
-				>{/if}
-			<Button type="submit" disabled={saving || !term.trim()}
-				>{entry ? 'Save' : 'Add'}</Button
-			>
+
+			<label class="grid gap-1.5">
+				<span class="text-xs font-medium text-foreground">Note</span>
+				<Input
+					bind:value={note}
+					placeholder="Optional context"
+					class="rounded-xl"
+				/>
+			</label>
 		</div>
+
+		{#if entry}
+			<div class="space-y-3 rounded-xl border border-border bg-[var(--voice-surface-low)]/60 p-3">
+				<div class="flex flex-wrap items-center justify-between gap-3">
+					<div class="flex flex-wrap items-center gap-5">
+						<label class="flex items-center gap-2 text-xs font-medium">
+							<Switch bind:checked={enabled} />
+							<span>Enabled</span>
+						</label>
+						<label class="flex items-center gap-2 text-xs font-medium">
+							<Switch bind:checked={pinned} />
+							<span>Pinned</span>
+						</label>
+					</div>
+					<div class="flex items-center gap-2 text-xs text-muted-foreground">
+						<span>
+							<span>Edit votes</span>:
+							<span data-no-translate class="font-mono">{entry.userVotes ?? 0}</span>
+						</span>
+						<span data-no-translate>·</span>
+						<span>
+							<span>Rejections</span>:
+							<span data-no-translate class="font-mono">{entry.rejections ?? 0}</span>
+						</span>
+					</div>
+				</div>
+
+				{#if entry.aliases.length > 0}
+					<div class="space-y-2 border-t border-border/70 pt-2.5">
+						<div class="text-xs font-medium text-foreground">
+							Per-alias auto-apply rules
+						</div>
+						{#each entry.aliases as alias (alias)}
+							{@const ev = aliasEvidenceFor(alias)}
+							<div class="flex items-center justify-between gap-2 text-xs">
+								<div class="flex flex-wrap items-center gap-1.5">
+									<span data-no-translate class="font-medium">{alias}</span>
+									<span class="text-muted-foreground" data-no-translate>→</span>
+									<span data-no-translate>{entry.term}</span>
+									{#if ev?.userVotes}
+										<Badge variant="outline" class="text-[10.5px]">
+											<span data-no-translate>{ev.userVotes}</span>
+											<span class="ml-0.5">edits</span>
+										</Badge>
+									{/if}
+									{#if ev?.rejections}
+										<Badge variant="outline" class="text-[10.5px]">
+											<span data-no-translate>{ev.rejections}×</span>
+											<span class="ml-0.5">Rejected</span>
+										</Badge>
+									{/if}
+								</div>
+								<Switch
+									checked={Boolean(ev?.autoApply && ev.rejections === 0)}
+									aria-label={`Auto-apply ${alias}`}
+									onCheckedChange={(checked) =>
+										void toggleAliasAutoApply(alias, checked)}
+								/>
+							</div>
+						{/each}
+					</div>
+				{/if}
+			</div>
+		{/if}
 	</div>
-	{#if error}<p class="text-destructive" role="alert">{error}</p>{/if}
+
+	{#if error}
+		<p class="text-xs font-medium text-destructive" role="alert">{error}</p>
+	{/if}
+
+	<div class="flex items-center justify-end gap-2 border-t border-border/70 pt-3">
+		{#if onClose}
+			<Button type="button" variant="outline" class="rounded-xl" onclick={onClose}>
+				Cancel
+			</Button>
+		{/if}
+		<Button
+			type="submit"
+			disabled={saving || !term.trim()}
+			class="min-w-[116px] rounded-xl px-4 font-semibold"
+		>
+			{entry ? 'Save' : 'Add term'}
+		</Button>
+	</div>
 </form>

@@ -1,5 +1,6 @@
 import { type } from 'arktype';
 import type { TranscriptionServiceId } from '../transcription/registry';
+import { normalizeSpeachesModelAlias } from '../transcription/self-hosted/speaches';
 
 export const TRANSCRIPTION_PROFILE_SERVICE_IDS = [
 	'whispercpp',
@@ -303,4 +304,55 @@ export function parseTranscriptionProfileRegistry(
 		legacyMigrationCompleted: raw.legacyMigrationCompleted === true,
 		seededLocalModelIds,
 	};
+}
+
+export type ModelLedStatus = 'ready' | 'missing';
+
+export type ModelLedInput = {
+	isDesktop: boolean;
+	isLocalSpeaches: boolean;
+	isConfigured: boolean;
+	selectedModelId?: string;
+	asrStatus?: {
+		state: string;
+		loadedModel?: string | null;
+		availableModels?: readonly string[];
+	} | null;
+};
+
+/**
+ * Resolves the simple 2-state hardware LED status shown on the B1 app logo:
+ * - 'ready' (green): active model is running/available and configured
+ * - 'missing' (red): local ASR stopped/error, model file missing, or credentials/path unconfigured
+ */
+export function resolveModelLedHealth(input: ModelLedInput): ModelLedStatus {
+	if (!input.isConfigured) return 'missing';
+
+	if (input.isDesktop && input.isLocalSpeaches) {
+		const status = input.asrStatus;
+		if (!status || status.state !== 'running') {
+			return 'missing';
+		}
+		const available = status.availableModels ?? [];
+		const selectedAlias = normalizeSpeachesModelAlias(
+			input.selectedModelId ?? '',
+		);
+		const loadedAlias = normalizeSpeachesModelAlias(status.loadedModel ?? '');
+
+		if (available.length > 0) {
+			if (
+				selectedAlias &&
+				loadedAlias !== selectedAlias &&
+				!available.some(
+					(raw) => normalizeSpeachesModelAlias(raw) === selectedAlias,
+				)
+			) {
+				return 'missing';
+			}
+			return 'ready';
+		}
+		return status.loadedModel ? 'ready' : 'missing';
+	}
+
+	return 'ready';
 }

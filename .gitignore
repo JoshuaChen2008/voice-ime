@@ -31,6 +31,8 @@ models/
 cache/
 hf_cache/
 data/
+.ime-cache/
+bench-out/
 *.db
 *.db-wal
 *.db-shm

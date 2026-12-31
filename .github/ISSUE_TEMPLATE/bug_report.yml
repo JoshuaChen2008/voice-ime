@@ -13,8 +13,8 @@ body:
     id: version
     attributes:
       label: voice-ime Version
-      description: Version shown in Settings -> General (e.g. `v7.12.0`) or git commit SHA.
-      placeholder: "v7.12.0"
+      description: Version shown in Settings -> General (e.g. `v0.1.0`) or git commit SHA.
+      placeholder: "v0.1.0"
     validations:
       required: true
 

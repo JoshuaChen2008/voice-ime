@@ -1,5 +1,5 @@
 /**
- * Lightweight runtime zh-CN localization layer for voice-ime v7.11.0.
+ * Lightweight runtime zh-CN localization layer for voice-ime (based on Whispering v7.11.0).
  * Set `localStorage.setItem('whispering-lang', 'en')` and reload to revert to English.
  */
 

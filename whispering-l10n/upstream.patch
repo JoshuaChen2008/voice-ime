@@ -36,6 +36,19 @@ index bf54c0a..ca5c52e 100644
 +- **Speaches self-hosted ASR**: `speaches.ts` appends `/v1/audio/transcriptions` and `/v1/warmup`; configure Base URL without trailing `/v1`. Default model ID is `qwen3-asr-1.7b`.
 +- **OpenAI-compatible completions (`openai-compatible.ts`)**: Keep sending exact `{ model, messages }` (with bounded LRU client cache); do NOT inject `reasoning_effort="none"` globally, which degrades contextual homophone correction on noisy ASR.
 +- **Updater verification order**: Always call `update.download(onEvent)` (which runs Minisign signature verification) before stopping managed local ASR and invoking `update.install()`, and never mark update complete on the `Finished` transfer event before `installUpdateSafely` resolves.
+diff --git a/apps/whispering/package.json b/apps/whispering/package.json
+index 651b403..d4a392c 100644
+--- a/apps/whispering/package.json
++++ b/apps/whispering/package.json
+@@ -1,7 +1,7 @@
+ {
+ 	"name": "@epicenter/whispering",
+ 	"private": true,
+-	"version": "7.11.0",
++	"version": "0.1.0",
+ 	"description": "",
+ 	"exports": {
+ 		"./commands": "./src/lib/commands.ts"
 diff --git a/apps/whispering/src-tauri/.gitignore b/apps/whispering/src-tauri/.gitignore
 index 2e8e503..51fa45f 100644
 --- a/apps/whispering/src-tauri/.gitignore
@@ -48,7 +61,7 @@ index 2e8e503..51fa45f 100644
 +# Staged local ASR server resources (copied from voice-ime/asr_server before build)
 +/resources/asr_server/
 diff --git a/apps/whispering/src-tauri/Cargo.lock b/apps/whispering/src-tauri/Cargo.lock
-index ed5459b..56ba2e3 100644
+index ed5459b..8d2a55d 100644
 --- a/apps/whispering/src-tauri/Cargo.lock
 +++ b/apps/whispering/src-tauri/Cargo.lock
 @@ -1129,6 +1129,12 @@ version = "0.11.0"
@@ -125,6 +138,15 @@ index ed5459b..56ba2e3 100644
  [[package]]
  name = "typeid"
  version = "1.0.3"
+@@ -7269,7 +7315,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "whispering"
+-version = "7.11.0"
++version = "0.1.0"
+ dependencies = [
+  "accessibility-sys",
+  "core-foundation-sys",
 @@ -7277,6 +7323,7 @@ dependencies = [
   "dotenvy_macro",
   "enigo",
@@ -146,16 +168,17 @@ index ed5459b..56ba2e3 100644
  ]
  
 diff --git a/apps/whispering/src-tauri/Cargo.toml b/apps/whispering/src-tauri/Cargo.toml
-index fe7fb59..b43a8d9 100644
+index fe7fb59..c26b922 100644
 --- a/apps/whispering/src-tauri/Cargo.toml
 +++ b/apps/whispering/src-tauri/Cargo.toml
 @@ -1,9 +1,9 @@
  [package]
  name = "whispering"
- version = "7.11.0"
+-version = "7.11.0"
 -description = "A Tauri App"
 -authors = ["you"]
 -repository = "https://github.com/EpicenterHQ/epicenter"
++version = "0.1.0"
 +description = "Windows AI voice IME derived from Whispering"
 +authors = ["Braden Wong", "JoshuaChen2008"]
 +repository = "https://github.com/JoshuaChen2008/voice-ime"
@@ -2577,7 +2600,7 @@ index b4c5aee..79a6598 100644
 +    }
 +}
 diff --git a/apps/whispering/src-tauri/tauri.conf.json b/apps/whispering/src-tauri/tauri.conf.json
-index 4da62a1..fe56abc 100644
+index 4da62a1..6a93f3b 100644
 --- a/apps/whispering/src-tauri/tauri.conf.json
 +++ b/apps/whispering/src-tauri/tauri.conf.json
 @@ -8,10 +8,17 @@
@@ -2625,8 +2648,9 @@ index 4da62a1..fe56abc 100644
  		}
  	},
 -	"productName": "Whispering",
+-	"version": "7.11.0",
 +	"productName": "voice-ime",
- 	"version": "7.11.0",
++	"version": "0.1.0",
  	"identifier": "com.bradenwong.whispering",
  	"plugins": {
  		"updater": {
@@ -26020,7 +26044,7 @@ index b64f292..7d6823e 100644
 +	<Sidebar.Rail class="inset-y-4" />
  </Sidebar.Root>
 diff --git a/apps/whispering/src/routes/(app)/_layout-utils/check-for-updates.ts b/apps/whispering/src/routes/(app)/_layout-utils/check-for-updates.ts
-index dc67a06..8ca7bbb 100644
+index dc67a06..af411d8 100644
 --- a/apps/whispering/src/routes/(app)/_layout-utils/check-for-updates.ts
 +++ b/apps/whispering/src/routes/(app)/_layout-utils/check-for-updates.ts
 @@ -1,124 +1,112 @@
@@ -26158,7 +26182,7 @@ index dc67a06..8ca7bbb 100644
 +	};
  	return {
 -		version: '2.0.0',
-+		version: '7.12.0',
++		version: '0.1.1',
  		date: new Date().toISOString(),
 -		body: `This release adds automatic update checking on app startup and improves performance by 50% through optimized audio processing. We also added new dark mode theme options with better contrast.
 -
@@ -26186,7 +26210,7 @@ index dc67a06..8ca7bbb 100644
 -		/**
 -		 * Mock download and install function that simulates real update behavior
 -		 */
-+**Full Changelog**: https://github.com/JoshuaChen2008/voice-ime/releases/tag/v7.12.0`,
++**Full Changelog**: https://github.com/JoshuaChen2008/voice-ime/releases/tag/v0.1.1`,
 +		download,
 +		install,
  		downloadAndInstall: async (

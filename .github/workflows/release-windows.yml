@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release tag in vX.Y.Z format (e.g. v7.12.0)'
+        description: 'Release tag in vX.Y.Z format (e.g. v0.1.0)'
         required: true
         type: string
       release_draft:
@@ -63,12 +63,12 @@ jobs:
           }
 
           if ($tag -notmatch '^v(\d+\.\d+\.\d+)$') {
-            throw "Release tag '$tag' must match semver format vX.Y.Z (e.g. v7.12.0)."
+            throw "Release tag '$tag' must match semver format vX.Y.Z (e.g. v0.1.0)."
           }
           $version = $Matches[1]
 
-          if ([version]$version -le [version]"7.11.0") {
-            throw "Release version '$version' must be strictly greater than upstream base 7.11.0 so tauri-plugin-updater recognizes upgrades."
+          if ([version]$version -le [version]"0.0.0") {
+            throw "Release version '$version' must be strictly greater than 0.0.0."
           }
 
           if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
@@ -430,12 +430,12 @@ jobs:
           tauriScript: bun x tauri
           args: --bundles nsis
           tagName: ${{ steps.meta.outputs.tag }}
-          releaseName: "voice-ime ${{ steps.meta.outputs.tag }}"
+          releaseName: "Voice IME ${{ steps.meta.outputs.tag }}"
           releaseDraft: ${{ steps.meta.outputs.draft }}
           prerelease: false
           includeUpdaterJson: true
           releaseBody: |
-            ## voice-ime ${{ steps.meta.outputs.tag }} (Windows x64)
+            ## Voice IME ${{ steps.meta.outputs.tag }} (Windows x64)
 
             ### 新用户首次安装
             1. 下载并运行本页的 `voice-ime_*_x64-setup.exe`（NSIS 安装包，支持用户级安装，无需管理员权限）。

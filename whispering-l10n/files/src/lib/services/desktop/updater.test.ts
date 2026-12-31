@@ -12,7 +12,7 @@ import {
 } from './updater';
 
 function fakeUpdate(
-	version = '7.12.0',
+	version = '0.1.0',
 	hooks?: {
 		onDownload?: () => Promise<void>;
 		onInstall?: () => Promise<void>;
@@ -44,11 +44,11 @@ function fakeUpdate(
 }
 
 test('getGitHubReleaseUrl points to JoshuaChen2008/voice-ime releases', () => {
-	expect(getGitHubReleaseUrl('7.12.0')).toBe(
-		'https://github.com/JoshuaChen2008/voice-ime/releases/tag/v7.12.0',
+	expect(getGitHubReleaseUrl('0.1.0')).toBe(
+		'https://github.com/JoshuaChen2008/voice-ime/releases/tag/v0.1.0',
 	);
-	expect(getGitHubReleaseUrl('v7.12.1')).toBe(
-		'https://github.com/JoshuaChen2008/voice-ime/releases/tag/v7.12.1',
+	expect(getGitHubReleaseUrl('v0.1.1')).toBe(
+		'https://github.com/JoshuaChen2008/voice-ime/releases/tag/v0.1.1',
 	);
 });
 
@@ -83,7 +83,7 @@ test('silent update check swallows errors and up-to-date notifications while sti
 	expect(upToDateOutcome).toEqual({ status: 'up-to-date' });
 	expect(events).toEqual([]);
 
-	const update = fakeUpdate('7.12.0');
+	const update = fakeUpdate('0.1.0');
 	const availOutcome = await runUpdateCheck({
 		checkUpdate: async () => update,
 		silent: true,
@@ -92,7 +92,7 @@ test('silent update check swallows errors and up-to-date notifications while sti
 		},
 	});
 	expect(availOutcome).toEqual({ status: 'available', update });
-	expect(events).toEqual(['available:7.12.0']);
+	expect(events).toEqual(['available:0.1.0']);
 });
 
 test('manual update check notifies on up-to-date and errors', async () => {
@@ -120,7 +120,7 @@ test('manual update check notifies on up-to-date and errors', async () => {
 
 test('installUpdateSafely downloads and verifies before stopping managed ASR and installing', async () => {
 	const order: string[] = [];
-	const update = fakeUpdate('7.12.0', {
+	const update = fakeUpdate('0.1.0', {
 		onDownload: async () => {
 			order.push('verify-download');
 		},
@@ -149,7 +149,7 @@ test('installUpdateSafely downloads and verifies before stopping managed ASR and
 
 	// If download or Minisign signature verification fails, managed ASR must NOT be stopped
 	const failedOrder: string[] = [];
-	const badSigUpdate = fakeUpdate('7.12.1', {
+	const badSigUpdate = fakeUpdate('0.1.1', {
 		onDownload: async () => {
 			failedOrder.push('verify-failed');
 			throw new Error('signature verification failed');
@@ -171,7 +171,7 @@ test('installUpdateSafely downloads and verifies before stopping managed ASR and
 	// ASR stop throwing must never block update installation
 	const orderOnAsrFail: string[] = [];
 	await installUpdateSafely({
-		update: fakeUpdate('7.12.2', {
+		update: fakeUpdate('0.1.2', {
 			onDownload: async () => {
 				orderOnAsrFail.push('verify-download');
 			},
@@ -193,7 +193,7 @@ test('installUpdateSafely downloads and verifies before stopping managed ASR and
 	// Legacy mocks exposing only downloadAndInstall still stop ASR before calling it
 	const legacyOrder: string[] = [];
 	await installUpdateSafely({
-		update: fakeUpdate('7.12.3', {
+		update: fakeUpdate('0.1.3', {
 			legacyOnly: true,
 			onInstall: async () => {
 				legacyOrder.push('legacy-install');

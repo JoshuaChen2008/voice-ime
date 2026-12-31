@@ -239,7 +239,7 @@ Push-Location D:\A1\whispering-src; bun install; Pop-Location
 .\whispering-l10n\apply-and-build.ps1 -BundleNsis -SkipInstall
 
 # 4. 发版前一致性自检
-.\scripts\preflight-release.ps1 -CheckGitHub -Tag v7.12.0
+.\scripts\preflight-release.ps1 -CheckGitHub -Tag v0.1.0
 ```
 
 更多架构细节与 Win11 开发踩坑清单见 [**AGENTS.md**](./AGENTS.md)，完整发版与签名流程见 [**docs/06-release-guide.md**](./docs/06-release-guide.md)。

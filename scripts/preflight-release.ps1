@@ -5,7 +5,7 @@
 .DESCRIPTION
     Verifies repository readiness before pushing or tagging a GitHub Release:
       1. Clean git working tree (or warns when -AllowDirty is specified)
-      2. Optional semver release tag format (> 7.11.0) and local uniqueness
+      2. Optional semver release tag format (vX.Y.Z, > 0.0.0) and local uniqueness
       3. whispering-l10n/upstream.patch presence and strict LF line endings (no CRLF)
       4. Local Minisign private key existence (NEVER reads or prints its content),
          .key.pub exact match against the pubkey in whispering-l10n/upstream.patch,
@@ -22,7 +22,7 @@
 .EXAMPLE
     .\scripts\preflight-release.ps1
     .\scripts\preflight-release.ps1 -AllowDirty
-    .\scripts\preflight-release.ps1 -CheckGitHub -Tag v7.12.0
+    .\scripts\preflight-release.ps1 -CheckGitHub -Tag v0.1.0
 #>
 [CmdletBinding()]
 param(
@@ -173,11 +173,11 @@ if ($null -eq $gitCmd) {
 if (-not [string]::IsNullOrWhiteSpace($Tag)) {
     $trimmedTag = $Tag.Trim()
     if ($trimmedTag -notmatch '^v(\d+\.\d+\.\d+)$') {
-        Write-CheckFail "Release tag format" "'$trimmedTag' does not match vX.Y.Z (e.g. v7.12.0)"
+        Write-CheckFail "Release tag format" "'$trimmedTag' does not match vX.Y.Z (e.g. v0.1.0)"
     } else {
         $verStr = $Matches[1]
-        if ([version]$verStr -le [version]"7.11.0") {
-            Write-CheckFail "Release tag version" "$verStr must be strictly greater than upstream base 7.11.0"
+        if ([version]$verStr -le [version]"0.0.0") {
+            Write-CheckFail "Release tag version" "$verStr must be strictly greater than 0.0.0"
         } else {
             $tagOk = $true
             if ($null -ne $gitCmd) {
@@ -188,7 +188,7 @@ if (-not [string]::IsNullOrWhiteSpace($Tag)) {
                 }
             }
             if ($tagOk) {
-                Write-CheckPass "Release tag" "$trimmedTag (version $verStr > 7.11.0, available locally)"
+                Write-CheckPass "Release tag" "$trimmedTag (semver $verStr, available locally)"
             }
         }
     }

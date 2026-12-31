@@ -1,6 +1,6 @@
 # voice-ime GitHub Releases 独立上线与自动更新指南
 
-本文档是 `JoshuaChen2008/voice-ime` 作为**独立维护开源产品**从首次上线到日常发版的完整操作手册，覆盖 GitHub 独立仓库创建、Minisign 签名密钥安全上传、预检自查、Draft 预演、首个签名版 `v7.12.0` 发布、本机过渡以及旧 Fork 处置与 AGPLv3 对应源码保障。
+本文档是 `JoshuaChen2008/voice-ime` 作为**独立维护开源产品**从首次上线到日常发版的完整操作手册，覆盖 GitHub 独立仓库创建、Minisign 签名密钥安全上传、预检自查、Draft 预演、首个签名版 `v0.1.0` 发布、本机过渡以及旧 Fork 处置与 AGPLv3 对应源码保障。
 
 - **独立发布仓库**：`https://github.com/JoshuaChen2008/voice-ime`
 - **更新清单地址**：`https://github.com/JoshuaChen2008/voice-ime/releases/latest/download/latest.json`
@@ -29,7 +29,7 @@
 在创建仓库与推送前，先在本地确认干净工作区、LF 补丁、公钥与品牌元数据匹配、脚本/manifest/Python 语法与密钥卫生全部通过：
 
 ```powershell
-.\scripts\preflight-release.ps1 -Tag v7.12.0
+.\scripts\preflight-release.ps1 -Tag v0.1.0
 ```
 
 > 提交前临时预演可加 `-AllowDirty`；正式发版前务必以干净工作区（不带 `-AllowDirty`）跑出全绿。
@@ -82,9 +82,9 @@ Set-Clipboard -Value $null
 ### Step 5：验证 `CI` 绿灯与远端预检
 
 1. 推送 `main` 后，在 `https://github.com/JoshuaChen2008/voice-ime/actions` 确认 **CI (Windows)**（`.github/workflows/ci.yml`）全绿。
-2. 运行含 GitHub 检查的完整预检，确认远端仓库、`origin`、`TAURI_SIGNING_PRIVATE_KEY` 与目标 Tag `v7.12.0` 可用：
+2. 运行含 GitHub 检查的完整预检，确认远端仓库、`origin`、`TAURI_SIGNING_PRIVATE_KEY` 与目标 Tag `v0.1.0` 可用：
    ```powershell
-   .\scripts\preflight-release.ps1 -CheckGitHub -Tag v7.12.0
+   .\scripts\preflight-release.ps1 -CheckGitHub -Tag v0.1.0
    ```
 
 ### Step 6：执行 `workflow_dispatch` Draft 预演（Dry-Run）
@@ -92,33 +92,33 @@ Set-Clipboard -Value $null
 正式打 Tag 前，先跑一次 Draft 预演，在不打扰用户的前提下完整验证补丁应用、`@tauri-apps/cli >= 2.10.1` 签名、测试门禁、`latest.json` 与 AGPLv3 源码归档生成：
 
 ```powershell
-gh workflow run release-windows.yml --repo JoshuaChen2008/voice-ime -f tag_name=v7.12.0 -f release_draft=true
+gh workflow run release-windows.yml --repo JoshuaChen2008/voice-ime -f tag_name=v0.1.0 -f release_draft=true
 if ($LASTEXITCODE -ne 0) { throw "Failed to dispatch draft release" }
 
 # 查看运行进度
 gh run list --repo JoshuaChen2008/voice-ime --workflow release-windows.yml --limit 5
 ```
 
-完成后进入 GitHub **Releases** 检查生成的草稿 `voice-ime v7.12.0`：
+完成后进入 GitHub **Releases** 检查生成的草稿 `Voice IME v0.1.0`：
 1. 资产齐备：
-   - `voice-ime_7.12.0_x64-setup.exe`
-   - `voice-ime_7.12.0_x64-setup.exe.sig`
+   - `voice-ime_0.1.0_x64-setup.exe`
+   - `voice-ime_0.1.0_x64-setup.exe.sig`
    - `latest.json`
-   - `voice-ime-v7.12.0-source.tar.gz`（AGPLv3 对应源码归档）
-2. 下载查看草稿里的 `latest.json`，核对 `"version": "7.12.0"`、`"platforms"."windows-x86_64"."url"` 指向 `JoshuaChen2008/voice-ime` 且 `"signature"` 非空。
+   - `voice-ime-v0.1.0-source.tar.gz`（AGPLv3 对应源码归档）
+2. 下载查看草稿里的 `latest.json`，核对 `"version": "0.1.0"`、`"platforms"."windows-x86_64"."url"` 指向 `JoshuaChen2008/voice-ime` 且 `"signature"` 非空。
 3. 可下载草稿安装包在本地试装验证版本号、安装程序发布者与核心功能。
 
-### Step 7：正式发布首个签名版 `v7.12.0`
+### Step 7：正式发布首个签名版 `v0.1.0`
 
 **标准路径（推荐）：删除草稿后推送带注释的 Git Tag 触发正式发布**（确保 Tag 提交与线上正式 Release 资产 100% 绑定且无并发重复构建）：
 
 ```powershell
 # 在 GitHub Releases 网页删除已验收的 Draft，然后打正式 Tag 并推送
-git -C D:\A1\voice-ime tag -a v7.12.0 -m "voice-ime v7.12.0"
-git -C D:\A1\voice-ime push origin v7.12.0
+git -C D:\A1\voice-ime tag -a v0.1.0 -m "Voice IME v0.1.0"
+git -C D:\A1\voice-ime push origin v0.1.0
 ```
 
-> **备注**：如果你直接在 GitHub Releases 页面对草稿点击 **Publish release**（GitHub 会同步创建 `v7.12.0` Tag 并触发一次 `push: tags` 事件），`.github/workflows/release-windows.yml` 内置的重复发布护栏会检测到该 Tag 已存在包含 `.exe` + `.sig` + `latest.json` 的非草稿 Release 并自动安全跳过，避免删除或覆盖线上资产。
+> **备注**：如果你直接在 GitHub Releases 页面对草稿点击 **Publish release**（GitHub 会同步创建 `v0.1.0` Tag 并触发一次 `push: tags` 事件），`.github/workflows/release-windows.yml` 内置的重复发布护栏会检测到该 Tag 已存在包含 `.exe` + `.sig` + `latest.json` 的非草稿 Release 并自动安全跳过，避免删除或覆盖线上资产。
 
 发布完成后验证线上更新清单可访问且版本号正确：
 
@@ -128,28 +128,28 @@ git -C D:\A1\voice-ime push origin v7.12.0
 
 ---
 
-## 二、日常发版流程（`v7.12.1` 及后续版本）
+## 二、日常发版流程（`v0.1.1` 及后续版本）
 
-版本号必须严格满足 `vX.Y.Z` 语义化格式且**严格高于上游基底 `7.11.0` 及当前线上版本**。
+版本号采用 `voice-ime` 独立语义化编号（从 `v0.1.0` 起步，严格满足 `vX.Y.Z` 格式且**严格高于当前线上版本**）。
 
 1. 确保 `main` 已包含最新同步的 `whispering-l10n/`（含 LF `upstream.patch`）与 `asr_server/{server.py,live_asr.py,models.json,requirements.txt}`。
 2. 运行完整预检：
    ```powershell
-   .\scripts\preflight-release.ps1 -CheckGitHub -Tag v7.12.1
+   .\scripts\preflight-release.ps1 -CheckGitHub -Tag v0.1.1
    ```
 3. **方式 A — 打 Tag 自动正式发布（推荐）**：
    ```powershell
-   git -C D:\A1\voice-ime tag -a v7.12.1 -m "voice-ime v7.12.1"
-   git -C D:\A1\voice-ime push origin main v7.12.1
+   git -C D:\A1\voice-ime tag -a v0.1.1 -m "Voice IME v0.1.1"
+   git -C D:\A1\voice-ime push origin main v0.1.1
    ```
 4. **方式 B — 手动 Draft 预演**：
    ```powershell
-   gh workflow run release-windows.yml --repo JoshuaChen2008/voice-ime -f tag_name=v7.12.1 -f release_draft=true
+   gh workflow run release-windows.yml --repo JoshuaChen2008/voice-ime -f tag_name=v0.1.1 -f release_draft=true
    ```
 
 `.github/workflows/release-windows.yml` 会自动完成以下门禁与签名发版：
 1. 在任何检出前配置 `git config --global core.autocrlf false` 与 `core.eol lf`，杜绝 Windows Runner CRLF 导致补丁失败。
-2. 校验 Tag 格式（`vX.Y.Z` 且 `> 7.11.0`）、`TAURI_SIGNING_PRIVATE_KEY` 非空，并检查重复发布护栏（`push: tags` 若检测到该 Tag 已正式发布且资产齐备则安全跳过）。
+2. 校验 Tag 格式（`vX.Y.Z` 且 `> 0.0.0`）、`TAURI_SIGNING_PRIVATE_KEY` 非空，并检查重复发布护栏（`push: tags` 若检测到该 Tag 已正式发布且资产齐备则安全跳过）。
 3. 检出固定上游 `EpicenterHQ/epicenter` `v7.11.0`（`a6b15c28db9076742d7ae7014f8ec9f97aa615d1`），应用 LF `whispering-l10n/upstream.patch`，暂存 `asr_server/{server.py,live_asr.py,models.json}` 到 Tauri 资源目录。
 4. 使用与上游对齐的 Bun 版本（`bun-version-file: _epicenter/package.json`）安装依赖，并将 `@tauri-apps/cli` 升级至 `>= 2.10.1` 并验证版本。
 5. 将版本号写入 `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`，并执行严格护栏校验（版本号、合法 Minisign 公钥且绝非上游 `50C15F12E8D7840A` 或损坏 `434EEC8A9F132918`、端点指向 `JoshuaChen2008/voice-ime`、`publisher`/`homepage` 归属正确、`createUpdaterArtifacts` 为 `true` 且打包资源存在）。
@@ -199,10 +199,10 @@ git -C D:\A1\voice-ime push origin v7.12.0
 
 本机此前通过 `apply-and-build.ps1` 直接替换 `D:\Whispering\whispering.exe` 运行；过渡到自动更新体系只需执行一次：
 
-1. 完成首版 `v7.12.0` 发布（或本地运行 `.\whispering-l10n\apply-and-build.ps1 -BundleNsis -SkipInstall`）。
+1. 完成首版 `v0.1.0` 发布（或本地运行 `.\whispering-l10n\apply-and-build.ps1 -BundleNsis -SkipInstall`）。
 2. 完全退出运行中的 `Whispering`（保留 `D:\Whispering\whispering.exe.orig` 作为回滚备份）。
-3. 运行一次 `voice-ime_7.12.0_x64-setup.exe`，安装目录选择现有的 `D:\Whispering`（不会触碰 `Model/`、`asr-venv/`、`data/`）。
-4. 重启后确认「设置 -> 通用」中显示版本号 `7.12.0`，且点击「检查更新」提示已是最新版本。之后发版只需在 `JoshuaChen2008/voice-ime` 打新 Tag（如 `v7.12.1`），本机与其他客户端都会收到一键升级提示。
+3. 运行一次 `voice-ime_0.1.0_x64-setup.exe`，安装目录选择现有的 `D:\Whispering`（不会触碰 `Model/`、`asr-venv/`、`data/`；由于此前未打标签的本地构建沿用上游 `7.11.0`，手动覆盖一次即可切入独立 `0.1.x` 自动更新通道）。
+4. 重启后确认「设置 -> 通用」中显示版本号 `0.1.0`，且点击「检查更新」提示已是最新版本。之后发版只需在 `JoshuaChen2008/voice-ime` 打新 Tag（如 `v0.1.1`），本机与其他客户端都会收到一键升级提示。
 
 ---
 
@@ -212,7 +212,7 @@ git -C D:\A1\voice-ime push origin v7.12.0
 - 构建流水线直接检出官方上游 `EpicenterHQ/epicenter` 固定提交 `a6b15c28db9076742d7ae7014f8ec9f97aa615d1` 并叠加 `whispering-l10n/`。
 - **AGPLv3 Section 6(d) 对应源码持久性**：由于主仓库采用 Overlay + Patch 方式组织源码，仅靠主仓库本身并不包含未打补丁的上游文件；为此，`.github/workflows/release-windows.yml` 在每次发布时都会自动将**完整的补丁后源码打包上传为 `voice-ime-<tag>-source.tar.gz`** 随 GitHub Release 同址分发，确保即使用户仅访问 `JoshuaChen2008/voice-ime` 的发布页也能永久获取完整可编译的对应源码。
 
-在确认本地 `D:\A1\whispering-src` 所有改动都已同步进 `D:\A1\voice-ime\whispering-l10n/` 且首个 `v7.12.0` Release（含 `voice-ime-v7.12.0-source.tar.gz`）验证通过后，推荐按以下方案之一处置旧远程 Fork：
+在确认本地 `D:\A1\whispering-src` 所有改动都已同步进 `D:\A1\voice-ime\whispering-l10n/` 且首个 `v0.1.0` Release（含 `voice-ime-v0.1.0-source.tar.gz`）验证通过后，推荐按以下方案之一处置旧远程 Fork：
 
 1. **方案 A — 归档只读（推荐，额外保留上游底座与历史追溯冗余）**：
    - 关闭其 Issues 并在仓库描述中导流至 `https://github.com/JoshuaChen2008/voice-ime`，随后归档为只读：

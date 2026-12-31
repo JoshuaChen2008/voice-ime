@@ -2,13 +2,13 @@
 
 ## Supported Versions
 
-Security fixes are shipped on `main` and delivered to users via signed GitHub Releases (`v7.12.0` and later):
+Security fixes are shipped on `main` and delivered to users via signed GitHub Releases (`v0.1.0` and later):
 
 | Version | Supported |
 | :--- | :--- |
-| Latest signed GitHub Release (`v7.12.x+`) | Yes |
+| Latest signed GitHub Release (`v0.1.x+`) | Yes |
 | `main` branch | Yes |
-| Pre-release development milestones (`v0.1`–`v0.9`) / unpatched upstream `v7.11.0` | No — please upgrade to the latest signed release |
+| Unpatched upstream `v7.11.0` / older unsigned local builds | No — please upgrade to the latest signed release |
 
 ---
 

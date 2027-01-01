@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.client
 import json
 import math
+import shutil
 import socket
 import struct
 import subprocess
@@ -21,6 +22,8 @@ import uvicorn
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import server  # noqa: E402
+
+_HAS_FFMPEG = shutil.which(server.FFMPEG_BIN) is not None
 
 
 def _make_wav_bytes(
@@ -193,6 +196,7 @@ class FakeModel:
 
 
 class WavDecodeTests(unittest.TestCase):
+    @unittest.skipUnless(_HAS_FFMPEG, "ffmpeg not available on PATH")
     def test_float32_stereo_48k_matches_ffmpeg_and_anti_aliases(self) -> None:
         sr = 48000
         sig = _make_test_signal(sr, duration_s=1.5, channels=2)
@@ -239,6 +243,7 @@ class WavDecodeTests(unittest.TestCase):
         self.assertGreater(hp_atten_db, 12.0)
         self.assertLess(hp_atten_db, 17.0)
 
+    @unittest.skipUnless(_HAS_FFMPEG, "ffmpeg not available on PATH")
     def test_pcm16_various_rates_and_channels_match_ffmpeg(self) -> None:
         cases = [
             (48000, 2),
@@ -263,6 +268,7 @@ class WavDecodeTests(unittest.TestCase):
                     self.assertGreater(corr, 0.9999, f"sr={sr} ch={ch} corr={corr}")
                     self.assertGreater(snr_db, 45.0, f"sr={sr} ch={ch} snr={snr_db}")
 
+    @unittest.skipUnless(_HAS_FFMPEG, "ffmpeg not available on PATH")
     def test_pcm24_pcm32_and_extensible_with_extra_chunks_match_ffmpeg(self) -> None:
         sig = _make_test_signal(48000, duration_s=0.8, channels=2)
         extra_before = [(b"JUNK", b"abc"), (b"fact", struct.pack("<I", len(sig)))]  # odd-length JUNK!
@@ -303,6 +309,7 @@ class WavDecodeTests(unittest.TestCase):
         self.assertEqual(len(pcm), 0)
         self.assertEqual(stats["decode_path"], "wav-mem")
 
+    @unittest.skipUnless(_HAS_FFMPEG, "ffmpeg not available on PATH")
     def test_preprocess_off_and_denoise_fallback(self) -> None:
         sig = _make_test_signal(48000, duration_s=0.6, channels=2)
         raw = _make_wav_bytes(sig, 48000, fmt_tag=3, bits_per_sample=32)
@@ -320,6 +327,7 @@ class WavDecodeTests(unittest.TestCase):
         self.assertEqual(stats_dn["decode_path"], "ffmpeg")
         self.assertGreater(len(pcm_dn), 0)
 
+    @unittest.skipUnless(_HAS_FFMPEG, "ffmpeg not available on PATH")
     def test_non_wav_and_unsupported_wav_fallback_to_ffmpeg(self) -> None:
         # Encode a tiny OGG/Opus or MP3 clip using ffmpeg to verify non-WAV fallback.
         sig = _make_test_signal(16000, duration_s=0.5, channels=1)
@@ -358,6 +366,7 @@ class WavDecodeTests(unittest.TestCase):
         self.assertEqual(stats_u8["decode_path"], "ffmpeg")
         self.assertEqual(len(pcm_u8), 8000)
 
+    @unittest.skipUnless(_HAS_FFMPEG, "ffmpeg not available on PATH")
     def test_real_recordings_match_ffmpeg_if_present(self) -> None:
         rec_dir = Path(r"D:\Whispering\data\recordings")
         if not rec_dir.is_dir():
@@ -380,6 +389,7 @@ class WavDecodeTests(unittest.TestCase):
                     self.assertGreater(corr, 0.9999, f"{wav_path.name}: corr={corr}")
                     self.assertGreater(snr_db, 48.0, f"{wav_path.name}: snr={snr_db}")
 
+    @unittest.skipUnless(_HAS_FFMPEG, "ffmpeg not available on PATH")
     def test_16k_mono_pcm16_takes_zero_resampling_fast_path(self) -> None:
         sig = _make_test_signal(16000, duration_s=1.2, channels=1)
         raw = _make_wav_bytes(sig, 16000, fmt_tag=1, bits_per_sample=16)
@@ -430,6 +440,7 @@ class WavDecodeTests(unittest.TestCase):
         self.assertGreater(corr, 0.999999)
         self.assertGreater(snr_db, 75.0, f"snr_db={snr_db}")
 
+    @unittest.skipUnless(_HAS_FFMPEG, "ffmpeg not available on PATH")
     def test_quiet_45dbfs_parity_48k_f32_and_16k_mono_pcm16(self) -> None:
         # Build quiet ~-45 dBFS 48kHz stereo Float32 speech-band signal + -48 dBFS 16kHz mono PCM16
         # (simulating 0.5*(L+R) downmix from -45 dBFS stereo) and near-silence (-60 dBFS) noise floor.
@@ -1240,6 +1251,103 @@ class HttpApiIntegrationTests(unittest.TestCase):
             finally:
                 uvi.should_exit = True
                 srv_thread.join(timeout=5.0)
+
+
+class TinyAsrIntegrationTests(unittest.TestCase):
+    def test_discover_and_resolve_tinyasr_models_when_available(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            model_dir = Path(td)
+            gguf = model_dir / "Qwen3-ASR-1.7B-Q8_0.gguf"
+            tzf_gz = model_dir / "tinyasr-zh.tzf.gz"
+            tzf_en = model_dir / "tinyasr-en-ru-uk.tzf.gz"
+            gguf.write_bytes(b"gguf")
+            tzf_gz.write_bytes(b"tzf-zh")
+            tzf_en.write_bytes(b"tzf-en")
+
+            fake_backend = mock.MagicMock()
+            fake_backend.is_available.return_value = True
+
+            with (
+                mock.patch.object(server, "MODEL_DIR", model_dir),
+                mock.patch.object(server, "tinyasr_backend", fake_backend),
+            ):
+                files = server._discover_model_files(model_dir)
+                names = [server._model_display_name(p) for p in files]
+                self.assertEqual(names, ["Qwen3-ASR-1.7B-Q8_0.gguf", "tinyasr-en-ru-uk", "tinyasr-zh"])
+                self.assertEqual(server.resolve_model_path("tinyasr-zh"), tzf_gz)
+                self.assertEqual(server.resolve_model_path("tinyasr-zh.tzf.gz"), tzf_gz)
+                self.assertEqual(server.resolve_model_path("tinyasr-en-ru-uk"), tzf_en)
+
+            # When tinyasr.dll is unavailable, .tzf/.tzf.gz models are hidden cleanly.
+            fake_backend.is_available.return_value = False
+            with (
+                mock.patch.object(server, "MODEL_DIR", model_dir),
+                mock.patch.object(server, "tinyasr_backend", fake_backend),
+            ):
+                files = server._discover_model_files(model_dir)
+                self.assertEqual([p.name for p in files], ["Qwen3-ASR-1.7B-Q8_0.gguf"])
+                self.assertEqual(server.resolve_model_path("tinyasr-zh"), gguf)
+
+    def test_model_manager_switches_between_gguf_and_tinyasr(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            model_dir = Path(td)
+            gguf = model_dir / "Qwen3-ASR-1.7B-Q8_0.gguf"
+            tzf = model_dir / "tinyasr-zh.tzf.gz"
+            gguf.write_bytes(b"gguf")
+            tzf.write_bytes(b"tzf")
+
+            gguf_instances: list[mock.MagicMock] = []
+            tiny_instances: list[mock.MagicMock] = []
+
+            def make_fake_model(bucket: list[mock.MagicMock], arch: str, device: str):
+                from types import SimpleNamespace
+
+                def _ctor(*_args, **_kwargs):
+                    m = mock.MagicMock()
+                    m.arch = arch
+                    m.device = device
+                    m.supports.side_effect = lambda feat: feat in {"vocabulary", "context_prompt"}
+                    m.capabilities = SimpleNamespace(languages=["zh", "en"])
+                    sess = mock.MagicMock()
+                    sess.__enter__.return_value = sess
+                    sess.__exit__.return_value = None
+                    sess.run.return_value = SimpleNamespace(text=f"from-{arch}")
+                    m.session.return_value = sess
+                    bucket.append(m)
+                    return m
+                return _ctor
+
+            fake_backend = mock.MagicMock()
+            fake_backend.is_available.return_value = True
+            fake_backend.TinyAsrModel.side_effect = make_fake_model(
+                tiny_instances, "tinyasr_zipformer", "CPU (TinyASR INT4, 4T)"
+            )
+
+            mgr = server.ModelManager(idle_unload_seconds=0)
+            pcm = np.full(16000, 0.1, dtype=np.float32)
+            with (
+                mock.patch.object(server, "MODEL_DIR", model_dir),
+                mock.patch.object(server, "tinyasr_backend", fake_backend),
+                mock.patch.object(
+                    server.transcribe_cpp,
+                    "Model",
+                    side_effect=make_fake_model(gguf_instances, "qwen3_asr", "CUDA0"),
+                ),
+            ):
+                try:
+                    t1, _, _, _ = mgr.transcribe(tzf, pcm, "zh", "", ["TinyASR"])
+                    self.assertEqual(t1, "from-tinyasr_zipformer")
+                    self.assertEqual(mgr.status()["loaded_model"], "tinyasr-zh")
+                    self.assertEqual(len(tiny_instances), 1)
+                    self.assertEqual(len(gguf_instances), 0)
+
+                    t2, _, _, _ = mgr.transcribe(gguf, pcm, "zh", "", [])
+                    self.assertEqual(t2, "from-qwen3_asr")
+                    self.assertEqual(mgr.status()["loaded_model"], "Qwen3-ASR-1.7B-Q8_0.gguf")
+                    tiny_instances[0].close.assert_called_once()
+                    self.assertEqual(len(gguf_instances), 1)
+                finally:
+                    mgr.stop()
 
 
 from test_live_asr import (  # noqa: E402, F401

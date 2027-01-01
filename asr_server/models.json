@@ -43,6 +43,45 @@
       "sha256": "5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca",
       "hf_path": "cohere-transcribe-2.0-Q8_0.gguf",
       "recommended": false
+    },
+    {
+      "id": "tinyasr-zh",
+      "aliases": [
+        "tinyasr",
+        "telegram-tinyasr",
+        "zh.tzf",
+        "tinyasr-zh.tzf"
+      ],
+      "display_name": "Telegram TinyASR Chinese (INT4 CPU)",
+      "description": "Ultra-lightweight pure-CPU INT4 Zipformer (Simplified & Traditional Chinese) with built-in punctuation and BPE context hotword biasing; requires tinyasr.dll and silero_vad.onnx.",
+      "filename": "tinyasr-zh.tzf.gz",
+      "repo": "TelegramMessenger/TinyASR",
+      "upstream": "TelegramMessenger/TinyASR",
+      "license": "Apache-2.0",
+      "quantization": "INT4",
+      "size_bytes": 37248428,
+      "sha256": "533cd1ccf30fc6f4e0308dfa81f80f0323bacc51a927c1850a24e7a8e176bb59",
+      "hf_path": "models/zh.tzf.gz",
+      "recommended": false
+    },
+    {
+      "id": "tinyasr-en-ru-uk",
+      "aliases": [
+        "tinyasr-en",
+        "en-ru-uk.tzf",
+        "tinyasr-en-ru-uk.tzf"
+      ],
+      "display_name": "Telegram TinyASR English/Russian/Ukrainian (INT4 CPU)",
+      "description": "Ultra-lightweight pure-CPU INT4 Zipformer (English, Russian, Ukrainian) with built-in punctuation and BPE context hotword biasing; requires tinyasr.dll and silero_vad.onnx.",
+      "filename": "tinyasr-en-ru-uk.tzf.gz",
+      "repo": "TelegramMessenger/TinyASR",
+      "upstream": "TelegramMessenger/TinyASR",
+      "license": "Apache-2.0",
+      "quantization": "INT4",
+      "size_bytes": 33400935,
+      "sha256": "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
+      "hf_path": "models/en-ru-uk.tzf.gz",
+      "recommended": false
     }
   ]
 }

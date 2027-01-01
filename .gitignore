@@ -43,3 +43,7 @@ bench-out/
 *.safetensors
 *.gguf
 *.bin
+*.tzf
+*.tzf.gz
+*.tpar
+asr_server/tinyasr.dll

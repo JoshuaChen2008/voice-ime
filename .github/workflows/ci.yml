@@ -31,10 +31,10 @@ jobs:
           Write-Host "Configured global Git core.autocrlf=false and core.eol=lf"
 
       - name: Checkout voice-ime
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Checkout upstream EpicenterHQ/epicenter (pinned v7.11.0)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: EpicenterHQ/epicenter
           # Tag v7.11.0 full commit SHA

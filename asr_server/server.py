@@ -38,6 +38,11 @@ if _SERVER_DIR not in sys.path:
     sys.path.insert(0, _SERVER_DIR)
 import live_asr  # noqa: E402
 
+try:
+    import tinyasr_backend  # noqa: E402
+except ImportError:  # pragma: no cover
+    tinyasr_backend = None
+
 logging.basicConfig(
     level=os.environ.get("ASR_LOG_LEVEL", "INFO").upper(),
     format="%(asctime)s [%(levelname)s] %(message)s",
@@ -111,6 +116,49 @@ _DISALLOWED_SCRIPT_RE = re.compile(
 )
 
 
+def _is_tinyasr_path(path: Path) -> bool:
+    name = path.name.lower()
+    return name.endswith(".tzf") or name.endswith(".tzf.gz")
+
+
+def _model_stem(path: Path) -> str:
+    name = path.name
+    low = name.lower()
+    if low.endswith(".tzf.gz"):
+        return name[:-7]
+    if low.endswith(".tzf"):
+        return name[:-4]
+    if low.endswith(".gguf"):
+        return name[:-5]
+    return path.stem
+
+
+def _model_display_name(path: Path) -> str:
+    # Keep `.gguf` filenames untouched for backward compatibility; expose canonical stem
+    # for `.tzf`/`.tzf.gz` so existing Whispering frontend alias matching (`replace(/\.gguf$/i, '')`)
+    # matches LED health and quick-switch buttons cleanly without rebuilding the UI.
+    if _is_tinyasr_path(path):
+        return _model_stem(path)
+    return path.name
+
+
+def _discover_model_files(model_dir: Path | None = None) -> list[Path]:
+    root = MODEL_DIR if model_dir is None else model_dir
+    if not root.is_dir():
+        return []
+    files: list[Path] = sorted(root.glob("*.gguf"), key=lambda p: p.name.lower())
+    if tinyasr_backend is not None and tinyasr_backend.is_available():
+        seen_tzf: dict[str, Path] = {}
+        # Prefer uncompressed .tzf over .tzf.gz when both exist for the same stem.
+        for pattern in ("*.tzf", "*.tzf.gz"):
+            for p in sorted(root.glob(pattern), key=lambda x: x.name.lower()):
+                key = _model_stem(p).lower()
+                if key not in seen_tzf:
+                    seen_tzf[key] = p
+        files.extend(sorted(seen_tzf.values(), key=lambda p: p.name.lower()))
+    return files
+
+
 def _model_alias_for_stem(stem: str) -> str | None:
     stripped = _QUANT_SUFFIX_RE.sub("", stem).strip().lower()
     if stripped and stripped != stem.lower():
@@ -119,28 +167,36 @@ def _model_alias_for_stem(stem: str) -> str | None:
 
 
 def _quant_sort_key(path: Path) -> tuple[int, str]:
-    match = _QUANT_SUFFIX_RE.search(path.stem)
+    match = _QUANT_SUFFIX_RE.search(_model_stem(path))
     quant = match.group(0)[1:].lower() if match else ""
     return (_QUANT_PRIORITY.get(quant, 50), path.name.lower())
 
 
-def _model_candidates_for_name(name: str, ggufs: list[Path]) -> list[Path]:
+def _model_candidates_for_name(name: str, files: list[Path]) -> list[Path]:
     clean = name.strip().replace("\\", "/").split("/")[-1]
     if not clean:
         return []
     clean_low = clean.lower()
-    candidates: list[Path] = [MODEL_DIR / clean, MODEL_DIR / f"{clean}.gguf"]
+    candidates: list[Path] = [
+        MODEL_DIR / clean,
+        MODEL_DIR / f"{clean}.gguf",
+    ]
+    if tinyasr_backend is not None and tinyasr_backend.is_available():
+        candidates.extend([MODEL_DIR / f"{clean}.tzf", MODEL_DIR / f"{clean}.tzf.gz"])
     # Exact case-insensitive filename or stem match
-    for p in ggufs:
-        if p.name.lower() == clean_low or p.stem.lower() == clean_low:
+    for p in files:
+        p_stem = _model_stem(p).lower()
+        if p.name.lower() == clean_low or p.stem.lower() == clean_low or p_stem == clean_low:
             candidates.append(p)
     # Allow alias like "cohere-transcribe-2.0" or "qwen3-asr-1.7b" to match DEFAULT_MODEL or best-quant prefix match.
     if DEFAULT_MODEL.lower().startswith(clean_low):
         candidates.append(MODEL_DIR / DEFAULT_MODEL)
     prefix_matches = [
         p
-        for p in ggufs
-        if p.name.lower().startswith(clean_low) or (_model_alias_for_stem(p.stem) or "") == clean_low
+        for p in files
+        if p.name.lower().startswith(clean_low)
+        or _model_stem(p).lower().startswith(clean_low)
+        or (_model_alias_for_stem(_model_stem(p)) or "") == clean_low
     ]
     prefix_matches.sort(key=_quant_sort_key)
     candidates.extend(prefix_matches)
@@ -151,23 +207,25 @@ def resolve_model_path(requested: str | None) -> Path:
     if not MODEL_DIR.is_dir():
         raise HTTPException(status_code=500, detail=f"Model directory missing: {MODEL_DIR}")
 
-    ggufs = sorted(MODEL_DIR.glob("*.gguf"), key=lambda p: p.name.lower())
+    files = _discover_model_files(MODEL_DIR)
     candidates: list[Path] = []
     if requested and requested.strip():
-        candidates.extend(_model_candidates_for_name(requested, ggufs))
+        candidates.extend(_model_candidates_for_name(requested, files))
 
     # Resolve DEFAULT_MODEL with full alias support too (handles e.g. ASR_DEFAULT_MODEL="cohere-transcribe-2.0").
-    candidates.extend(_model_candidates_for_name(DEFAULT_MODEL, ggufs))
+    candidates.extend(_model_candidates_for_name(DEFAULT_MODEL, files))
     for path in candidates:
         if path.is_file():
+            if _is_tinyasr_path(path) and (tinyasr_backend is None or not tinyasr_backend.is_available()):
+                continue
             return path
 
-    if ggufs:
-        return ggufs[0]
+    if files:
+        return files[0]
 
     raise HTTPException(
         status_code=503,
-        detail=f"No .gguf model found in {MODEL_DIR} (expected {DEFAULT_MODEL})",
+        detail=f"No .gguf/.tzf model found in {MODEL_DIR} (expected {DEFAULT_MODEL})",
     )
 
 
@@ -831,7 +889,7 @@ class ModelManager:
             self._unload_locked(reason)
             return was_loaded
 
-    def _ensure_loaded_locked(self, path: Path) -> transcribe_cpp.Model:
+    def _ensure_loaded_locked(self, path: Path) -> Any:
         if self._model is not None and self._model_path == path:
             with self._meta_lock:
                 self._last_used = time.monotonic()
@@ -843,9 +901,15 @@ class ModelManager:
             self._loading_model_path = path
 
         t0 = time.perf_counter()
-        log.info("Loading model %s (backend=%s)", path, BACKEND_POLICY)
+        use_tinyasr = _is_tinyasr_path(path)
+        log.info("Loading model %s (backend=%s)", path, "tinyasr-cpu" if use_tinyasr else BACKEND_POLICY)
         try:
-            model = transcribe_cpp.Model(str(path), backend=BACKEND_POLICY)
+            if use_tinyasr:
+                if tinyasr_backend is None:
+                    raise RuntimeError("tinyasr_backend module is unavailable")
+                model: Any = tinyasr_backend.TinyAsrModel(path)
+            else:
+                model = transcribe_cpp.Model(str(path), backend=BACKEND_POLICY)
         except Exception:
             with self._meta_lock:
                 if self._loading_model_path == path:
@@ -883,6 +947,7 @@ class ModelManager:
         return model
 
     def warmup(self, model_path: Path) -> dict[str, object]:
+        model_label = _model_display_name(model_path)
         thread_to_start: threading.Thread | None = None
         with self._meta_lock:
             if (
@@ -894,7 +959,7 @@ class ModelManager:
                 self._last_used = time.monotonic()
                 return {
                     "status": "ready",
-                    "model": model_path.name,
+                    "model": model_label,
                     "device": self._loaded_device,
                 }
             if model_path in (
@@ -910,12 +975,12 @@ class ModelManager:
                     self._pending_warmup_path = None
                 return {
                     "status": "loading",
-                    "model": model_path.name,
+                    "model": model_label,
                 }
             if model_path == self._pending_warmup_path:
                 return {
                     "status": "loading",
-                    "model": model_path.name,
+                    "model": model_label,
                 }
             self._pending_warmup_path = model_path
             self._pending_warmup_gen = self._unload_gen
@@ -939,7 +1004,7 @@ class ModelManager:
 
         return {
             "status": "loading",
-            "model": model_path.name,
+            "model": model_label,
         }
 
     def _run_warmup_inference_locked(self, model: transcribe_cpp.Model, path: Path) -> None:
@@ -1012,19 +1077,19 @@ class ModelManager:
 
     def status(self) -> dict[str, object]:
         with self._meta_lock:
-            loaded = self._loaded_model_path.name if self._loaded_model_path else None
+            loaded = _model_display_name(self._loaded_model_path) if self._loaded_model_path else None
             idle_for = round(max(0.0, time.monotonic() - self._last_used), 1) if loaded else None
             device = self._loaded_device if loaded else None
             loaded_arch = self._loaded_arch if loaded else None
             loaded_features = list(self._loaded_features) if loaded else []
             active_loading = self._loading_model_path or self._warmup_inflight_path or self._pending_warmup_path
             loading = active_loading is not None
-            loading_model = active_loading.name if active_loading else None
+            loading_model = _model_display_name(active_loading) if active_loading else None
 
         return {
             "model_dir": str(MODEL_DIR),
             "default_model": DEFAULT_MODEL,
-            "available_models": [p.name for p in sorted(MODEL_DIR.glob("*.gguf"))] if MODEL_DIR.is_dir() else [],
+            "available_models": [_model_display_name(p) for p in _discover_model_files()],
             "loaded_model": loaded,
             "loaded_arch": loaded_arch,
             "loaded_features": loaded_features,
@@ -1642,19 +1707,21 @@ async def health() -> dict[str, object]:
 
 @app.get("/v1/models")
 async def list_models() -> dict[str, object]:
-    files = sorted(MODEL_DIR.glob("*.gguf"), key=lambda p: p.name.lower()) if MODEL_DIR.is_dir() else []
+    files = _discover_model_files()
     seen: set[str] = set()
     aliases: list[dict[str, str]] = []
     stems: list[dict[str, str]] = []
     for p in files:
-        alias = _model_alias_for_stem(p.stem)
+        stem = _model_stem(p)
+        alias = _model_alias_for_stem(stem)
         if alias and alias not in seen:
             seen.add(alias)
             aliases.append({"id": alias, "object": "model", "owned_by": "local"})
     for p in files:
-        if p.stem not in seen:
-            seen.add(p.stem)
-            stems.append({"id": p.stem, "object": "model", "owned_by": "local"})
+        stem = _model_stem(p)
+        if stem not in seen:
+            seen.add(stem)
+            stems.append({"id": stem, "object": "model", "owned_by": "local"})
     return {"object": "list", "data": aliases + stems}
 
 

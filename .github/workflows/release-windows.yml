@@ -87,6 +87,7 @@ jobs:
               $relJson = gh api "repos/$($env:GITHUB_REPOSITORY)/releases/tags/$tag" 2>$null
               $relCode = $LASTEXITCODE
             } finally {
+              $global:LASTEXITCODE = 0
               $ErrorActionPreference = $prevEap
             }
             if ($relCode -eq 0 -and (-not [string]::IsNullOrWhiteSpace(($relJson -join "")))) {

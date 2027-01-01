@@ -132,7 +132,7 @@ git -C D:\A1\voice-ime push origin v0.1.0
 
 版本号采用 `voice-ime` 独立语义化编号（从 `v0.1.0` 起步，严格满足 `vX.Y.Z` 格式且**严格高于当前线上版本**）。
 
-1. 确保 `main` 已包含最新同步的 `whispering-l10n/`（含 LF `upstream.patch`）与 `asr_server/{server.py,live_asr.py,models.json,requirements.txt}`。
+1. 确保 `main` 已包含最新同步的 `whispering-l10n/`（含 LF `upstream.patch`）与 `asr_server/{server.py,live_asr.py,tinyasr_backend.py,models.json,requirements.txt}`。
 2. 运行完整预检：
    ```powershell
    .\scripts\preflight-release.ps1 -CheckGitHub -Tag v0.1.1
@@ -150,10 +150,10 @@ git -C D:\A1\voice-ime push origin v0.1.0
 `.github/workflows/release-windows.yml` 会自动完成以下门禁与签名发版：
 1. 在任何检出前配置 `git config --global core.autocrlf false` 与 `core.eol lf`，杜绝 Windows Runner CRLF 导致补丁失败。
 2. 校验 Tag 格式（`vX.Y.Z` 且 `> 0.0.0`）、`TAURI_SIGNING_PRIVATE_KEY` 非空，并检查重复发布护栏（`push: tags` 若检测到该 Tag 已正式发布且资产齐备则安全跳过）。
-3. 检出固定上游 `EpicenterHQ/epicenter` `v7.11.0`（`a6b15c28db9076742d7ae7014f8ec9f97aa615d1`），应用 LF `whispering-l10n/upstream.patch`，暂存 `asr_server/{server.py,live_asr.py,models.json}` 到 Tauri 资源目录。
+3. 检出固定上游 `EpicenterHQ/epicenter` `v7.11.0`（`a6b15c28db9076742d7ae7014f8ec9f97aa615d1`），通过共用脚本 `scripts/ci-helpers.ps1` 严格校验 LF `whispering-l10n/upstream.patch` 并应用，将权威 ASR 资源清单（`server.py`、`live_asr.py`、`tinyasr_backend.py`、`models.json`）暂存到 Tauri 资源目录。
 4. 使用与上游对齐的 Bun 版本（`bun-version-file: _epicenter/package.json`）安装依赖，并将 `@tauri-apps/cli` 升级至 `>= 2.10.1` 并验证版本。
-5. 将版本号写入 `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`，并执行严格护栏校验（版本号、合法 Minisign 公钥且绝非上游 `50C15F12E8D7840A` 或损坏 `434EEC8A9F132918`、端点指向 `JoshuaChen2008/voice-ime`、`publisher`/`homepage` 归属正确、`createUpdaterArtifacts` 为 `true` 且打包资源存在）。
-6. 执行完整测试与静态检查：`bun run check`、`bun test`、`cargo test`、`models.json` 深度校验、`py_compile asr_server/{server,live_asr}.py`、全部 `.ps1` AST 检查，以及 `LICENSE` / `THIRD_PARTY_NOTICES.md` / `asr_server/requirements.txt` 检查。
+5. 将版本号写入 `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`，并执行严格护栏校验（版本号、合法 Minisign 公钥且绝非上游 `50C15F12E8D7840A` 或损坏 `434EEC8A9F132918`、端点指向 `JoshuaChen2008/voice-ime`、`publisher`/`homepage` 归属正确、`createUpdaterArtifacts` 为 `true` 且所有权威 ASR 资源既已暂存又完整声明在 `bundle.resources` 中）。
+6. 执行完整测试与静态检查：`bun run check`、`bun test`、`cargo test`、`models.json` 深度校验、`py_compile` + stubbed Python 全量单测、全部 `.ps1` AST 检查、跟踪文件密钥扫描，以及 `LICENSE` / `THIRD_PARTY_NOTICES.md` / `asr_server/requirements.txt` 检查。
 7. 使用 `tauri-apps/tauri-action@v0` 构建并签名 NSIS 安装包，发布 `voice-ime_<version>_x64-setup.exe`、`.sig` 与 `latest.json`。
 8. 打包并上传符合 GNU AGPLv3 Section 6(d) 要求的自包含对应源码归档 `voice-ime-<tag>-source.tar.gz`（含完整补丁后的 `_epicenter` 源码与 `asr_server/`、`scripts/`、`whispering-l10n/`、`LICENSE`、`THIRD_PARTY_NOTICES.md`，排除 `.git`/`node_modules`/`target`）。
 

@@ -11,6 +11,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path $PSScriptRoot -Parent
+. (Join-Path $repoRoot "scripts\ci-helpers.ps1")
 
 function Resolve-WhisperingSrc([string]$Explicit) {
     if ($Explicit) { return $Explicit }
@@ -132,16 +133,9 @@ if (Test-Path $patchPath) {
 }
 
 # 2b. Stage bundled local ASR server scripts for Tauri bundle.resources (compiled into MSI/NSIS & validated by tauri_build).
-$asrSrcDir = Join-Path $repoRoot "asr_server"
 $asrStageDir = Join-Path $appDir "src-tauri\resources\asr_server"
-New-Item -ItemType Directory -Force -Path $asrStageDir | Out-Null
-foreach ($asset in @("server.py", "live_asr.py", "models.json")) {
-    $srcAsset = Join-Path $asrSrcDir $asset
-    if (-not (Test-Path $srcAsset)) {
-        throw "Required bundled ASR resource not found at $srcAsset"
-    }
-    Copy-Item -Force $srcAsset (Join-Path $asrStageDir $asset)
-}
+$stagedAssets = Copy-VoiceImeBundledAsrResources -RepoRoot $repoRoot -DestinationDir $asrStageDir
+Write-Host "Staged bundled asr_server resources [$($stagedAssets -join ', ')] into $asrStageDir"
 
 # 3. Build production binary via Tauri CLI (must use tauri build so tauri/custom-protocol is enabled).
 $proxy = [System.Net.WebRequest]::GetSystemWebProxy().GetProxy([Uri]"https://crates.io")
@@ -207,9 +201,7 @@ if ((Test-Path $destExe) -and -not (Test-Path $backupExe)) {
 Copy-Item -Force $builtExe $destExe
 $installAsrDir = Join-Path $InstallDir "asr_server"
 if (Test-Path -LiteralPath $installAsrDir) {
-    foreach ($asset in @("server.py", "live_asr.py", "models.json")) {
-        Copy-Item -Force (Join-Path $asrSrcDir $asset) (Join-Path $installAsrDir $asset)
-    }
-    Write-Host "Synced local asr_server/{server.py,live_asr.py,models.json} to $installAsrDir"
+    $syncedAssets = Copy-VoiceImeBundledAsrResources -RepoRoot $repoRoot -DestinationDir $installAsrDir
+    Write-Host "Synced local asr_server [$($syncedAssets -join ', ')] to $installAsrDir"
 }
 Write-Host "Installed custom Whispering to $destExe (original backup at $backupExe)"

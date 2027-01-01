@@ -44,6 +44,7 @@ Set-StrictMode -Version Latest
 
 $repoRoot = (Resolve-Path -LiteralPath (Split-Path -Parent $PSScriptRoot)).Path
 $repoRootPrefix = $repoRoot.TrimEnd("\", "/") + [System.IO.Path]::DirectorySeparatorChar
+. (Join-Path $PSScriptRoot "ci-helpers.ps1")
 
 if ([string]::IsNullOrWhiteSpace($KeyPath)) {
     $KeyPath = Join-Path (Join-Path $env:USERPROFILE ".tauri") "voice-ime-updater.key"
@@ -278,6 +279,7 @@ if (-not (Test-Path -LiteralPath $pubPath)) {
         $patchPublisher = ""
         $patchHomepage = ""
         $sawUpstreamPublisherContext = $false
+        $patchResources = @{}
         foreach ($line in ($patchText -split "`r?`n")) {
             if ($line -match '^diff --git a/(.+?) b/(.+)$') {
                 $inTauriConf = ($Matches[2] -like "*src-tauri/tauri.conf.json")
@@ -300,6 +302,9 @@ if (-not (Test-Path -LiteralPath $pubPath)) {
             }
             if ($line -match '^\+\s*"homepage"\s*:\s*"([^"]+)"') {
                 $patchHomepage = $Matches[1]
+            }
+            if ($line -match '^\+\s*"(resources/asr_server/[^"]+)"\s*:\s*"([^"]+)"') {
+                $patchResources[$Matches[1]] = $Matches[2]
             }
         }
 
@@ -328,6 +333,21 @@ if (-not (Test-Path -LiteralPath $pubPath)) {
             Write-CheckFail "Installer branding in upstream.patch" "tauri.conf.json homepage must point to $Repo (got '$patchHomepage')"
         } else {
             Write-CheckPass "Installer branding" "publisher='$patchPublisher', homepage='$patchHomepage'"
+        }
+
+        $bundledAssets = Get-VoiceImeBundledAsrAssets
+        $missingRes = @()
+        foreach ($asset in $bundledAssets) {
+            $resKey = "resources/asr_server/$asset"
+            $resVal = "asr_server/$asset"
+            if (-not $patchResources.ContainsKey($resKey) -or $patchResources[$resKey] -ne $resVal) {
+                $missingRes += $asset
+            }
+        }
+        if ($missingRes.Count -gt 0) {
+            Write-CheckFail "Bundled ASR resources in upstream.patch" "tauri.conf.json bundle.resources missing: $($missingRes -join ', ')"
+        } else {
+            Write-CheckPass "Bundled ASR resources" "$($bundledAssets.Count) asset(s) declared in upstream.patch tauri.conf.json ($($bundledAssets -join ', '))"
         }
     }
 }
@@ -394,10 +414,10 @@ if (-not (Test-Path -LiteralPath $reqPath)) {
 }
 
 # ---------------------------------------------------------------------------
-# 6. asr_server/{server,live_asr}.py syntax check (py_compile to temp path, no repo clutter)
+# 6. asr_server Python syntax check (py_compile to temp path, no repo clutter)
 # ---------------------------------------------------------------------------
 $pyInfo = Find-PythonCommand -ExplicitPath $PythonExe
-foreach ($pyRel in @("asr_server\server.py", "asr_server\live_asr.py")) {
+foreach ($pyRel in (Get-VoiceImeAsrPythonFiles)) {
     $pyFullPath = Join-Path $repoRoot $pyRel
     $pyLabel = $pyRel -replace "\\", "/"
     if (-not (Test-Path -LiteralPath $pyFullPath)) {
@@ -495,76 +515,15 @@ if (-not (Test-Path -LiteralPath $noticesPath)) {
 # 9. Tracked-file secret & private-key hygiene scan
 # ---------------------------------------------------------------------------
 if ($null -ne $gitCmd) {
-    $lsRes = Invoke-NativeCapture -FilePath $gitCmd.Source -Arguments @("--no-optional-locks", "-C", $repoRoot, "ls-files")
-    if ($lsRes.ExitCode -ne 0) {
-        Write-CheckFail "Secret scan" "git ls-files failed: $($lsRes.Text)"
-    } else {
-        $trackedFiles = @($lsRes.Lines | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-        $secretHits = New-Object System.Collections.Generic.List[string]
-
-        # Build patterns dynamically so this script does not match itself.
-        $pPrivKey = "-----BEGIN " + "(?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----"
-        $pMinisignPriv = "untrusted comment: " + "minisign (?:encrypted )?secret key"
-        $pMinisignEncB64 = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIGVu" + "Y3J5cHRlZCBzZWNyZXQga2V5"
-        $pMinisignRawB64 = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHNl" + "Y3JldCBrZXk"
-        $pOpenAiKey = "(?<![A-Za-z0-9_-])sk-" + "(?:proj-|ant-)?[A-Za-z0-9_-]{24,}"
-        $pSkUnderscore = "(?<![A-Za-z0-9_])sk_" + "[0-9a-zA-Z]{24,}"
-        $pGroqKey = "(?<![A-Za-z0-9_])gsk_" + "[A-Za-z0-9]{20,}"
-        $pGoogleKey = "(?<![A-Za-z0-9_-])AIza" + "[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])"
-        $pGhPat = "(?<![A-Za-z0-9_])(?:ghp_" + "[A-Za-z0-9]{30,}|github_pat_" + "[A-Za-z0-9_]{20,})"
-        $pHfToken = "(?<![A-Za-z0-9_])hf_" + "[A-Za-z0-9]{25,}"
-        $pAwsKey = "(?<![A-Za-z0-9])AKIA" + "[0-9A-Z]{16}(?![A-Za-z0-9])"
-
-        $contentRules = @(
-            @{ Name = "private-key-header"; Pattern = $pPrivKey },
-            @{ Name = "minisign-secret-key"; Pattern = $pMinisignPriv },
-            @{ Name = "minisign-encrypted-secret-b64"; Pattern = $pMinisignEncB64 },
-            @{ Name = "minisign-raw-secret-b64"; Pattern = $pMinisignRawB64 },
-            @{ Name = "api-key-sk-dash"; Pattern = $pOpenAiKey },
-            @{ Name = "api-key-sk-underscore"; Pattern = $pSkUnderscore },
-            @{ Name = "api-key-groq"; Pattern = $pGroqKey },
-            @{ Name = "api-key-google"; Pattern = $pGoogleKey },
-            @{ Name = "github-token"; Pattern = $pGhPat },
-            @{ Name = "huggingface-token"; Pattern = $pHfToken },
-            @{ Name = "aws-access-key"; Pattern = $pAwsKey }
-        )
-
-        $binaryExts = @(".png", ".jpg", ".jpeg", ".ico", ".icns", ".exe", ".dll", ".gguf", ".wav", ".mp3", ".zip", ".7z", ".pdf")
-
-        foreach ($relPath in $trackedFiles) {
-            if ($relPath -match '(?i)(?:\.key|\.pem|\.p12|\.pfx)$' -or
-                $relPath -match '(?i)(?:^|/)\.env(?:\.(?!example$).+)?$' -or
-                $relPath -match '(?i)voice-ime-updater\.key') {
-                $secretHits.Add("${relPath}: forbidden secret filename")
-                continue
-            }
-
-            $fullPath = Join-Path $repoRoot ($relPath -replace "/", "\")
-            if (-not (Test-Path -LiteralPath $fullPath)) {
-                continue
-            }
-            $ext = [System.IO.Path]::GetExtension($fullPath).ToLowerInvariant()
-            if ($binaryExts -contains $ext) {
-                continue
-            }
-
-            $lines = [System.IO.File]::ReadAllLines($fullPath, [System.Text.Encoding]::UTF8)
-            for ($idx = 0; $idx -lt $lines.Count; $idx++) {
-                $lineText = $lines[$idx]
-                foreach ($rule in $contentRules) {
-                    if ($lineText -match $rule.Pattern) {
-                        $lineNo = $idx + 1
-                        $secretHits.Add("${relPath}:${lineNo} ($($rule.Name))")
-                    }
-                }
-            }
-        }
-
-        if ($secretHits.Count -gt 0) {
-            Write-CheckFail "Tracked-file secret scan" ("potential secret(s) detected: " + ($secretHits -join "; "))
+    try {
+        $scan = Find-VoiceImeTrackedSecrets -RepoRoot $repoRoot
+        if ($scan.Hits.Count -gt 0) {
+            Write-CheckFail "Tracked-file secret scan" ("potential secret(s) detected: " + ($scan.Hits -join "; "))
         } else {
-            Write-CheckPass "Tracked-file secret scan" "$($trackedFiles.Count) tracked file(s) clean"
+            Write-CheckPass "Tracked-file secret scan" "$($scan.TrackedCount) tracked file(s) clean"
         }
+    } catch {
+        Write-CheckFail "Secret scan" $_.Exception.Message
     }
 }
 

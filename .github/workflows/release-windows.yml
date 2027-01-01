@@ -40,7 +40,7 @@ jobs:
           Write-Host "Configured global Git core.autocrlf=false and core.eol=lf"
 
       - name: Checkout voice-ime
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Validate release tag, signing secret, and duplicate-publish guard
         id: meta
@@ -112,7 +112,7 @@ jobs:
 
       - name: Checkout upstream EpicenterHQ/epicenter (pinned v7.11.0)
         if: steps.meta.outputs.skip_build != 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: EpicenterHQ/epicenter
           # Tag v7.11.0 full commit SHA

@@ -2600,10 +2600,10 @@ index b4c5aee..79a6598 100644
 +    }
 +}
 diff --git a/apps/whispering/src-tauri/tauri.conf.json b/apps/whispering/src-tauri/tauri.conf.json
-index 4da62a1..6a93f3b 100644
+index 4da62a1..fdad094 100644
 --- a/apps/whispering/src-tauri/tauri.conf.json
 +++ b/apps/whispering/src-tauri/tauri.conf.json
-@@ -8,10 +8,17 @@
+@@ -8,10 +8,18 @@
  	"bundle": {
  		"active": true,
  		"category": "Productivity",
@@ -2620,12 +2620,13 @@ index 4da62a1..6a93f3b 100644
 +		"resources": {
 +			"resources/asr_server/server.py": "asr_server/server.py",
 +			"resources/asr_server/live_asr.py": "asr_server/live_asr.py",
++			"resources/asr_server/tinyasr_backend.py": "asr_server/tinyasr_backend.py",
 +			"resources/asr_server/models.json": "asr_server/models.json"
 +		},
  		"icon": [
  			"icons/32x32.png",
  			"icons/128x128.png",
-@@ -19,14 +26,13 @@
+@@ -19,14 +27,13 @@
  			"icons/icon.icns",
  			"icons/icon.ico"
  		],
@@ -2643,7 +2644,7 @@ index 4da62a1..6a93f3b 100644
  		},
  		"linux": {
  			"appimage": {
-@@ -47,27 +53,34 @@
+@@ -47,27 +54,34 @@
  			}
  		}
  	},
@@ -6641,10 +6642,10 @@ index 917284c..a93a59b 100644
 +	},
  };
 diff --git a/apps/whispering/src/lib/query/isomorphic/actions.ts b/apps/whispering/src/lib/query/isomorphic/actions.ts
-index b616a8e..34aca1d 100644
+index b616a8e..84bee3b 100644
 --- a/apps/whispering/src/lib/query/isomorphic/actions.ts
 +++ b/apps/whispering/src/lib/query/isomorphic/actions.ts
-@@ -1,20 +1,82 @@
+@@ -1,20 +1,83 @@
 +import { listen } from '@tauri-apps/api/event';
  import { nanoid } from 'nanoid/non-secure';
 -import { Ok } from 'wellcrafted/result';
@@ -6729,10 +6730,11 @@ index b616a8e..34aca1d 100644
 +	type TransformationRunWithGuard,
 +	transformer,
 +} from './transformer';
++import { usageStats } from './usage-stats';
  
  /**
   * Application actions. These are mutations at the UI boundary that can be invoked
-@@ -25,8 +87,354 @@ import { transformer } from './transformer';
+@@ -25,8 +88,380 @@ import { transformer } from './transformer';
   * the end of the operation chain.
   */
  
@@ -6762,6 +6764,32 @@ index b616a8e..34aca1d 100644
 +	activeLiveRecordingId = null;
 +	activeLiveBaseStore = null;
 +	activeLiveExtraVocabulary = [];
++}
++
++function recordCompletedDictation({
++	rawText,
++	deliveredText,
++	targetProcessName,
++	recordingId,
++	timestamp,
++}: {
++	rawText: string;
++	deliveredText: string;
++	targetProcessName: string | null;
++	recordingId: string;
++	timestamp: string;
++}) {
++	lastDictation.record({
++		rawText,
++		deliveredText,
++		targetProcessName,
++		recordingId,
++	});
++	void usageStats.recordDictation.execute({
++		recordingId,
++		text: deliveredText.trim() ? deliveredText : rawText,
++		timestamp,
++	});
 +}
 +
 +async function resolveEffectiveTransformationId(
@@ -7088,7 +7116,7 @@ index b616a8e..34aca1d 100644
  
  /**
   * Mutex flag to prevent concurrent recording operations.
-@@ -41,43 +449,101 @@ let manualRecordingStartTime: number | null = null;
+@@ -41,43 +476,101 @@ let manualRecordingStartTime: number | null = null;
   * when the core operation completes (after the recorder service call returns).
   */
  let isRecordingOperationBusy = false;
@@ -7196,7 +7224,7 @@ index b616a8e..34aca1d 100644
  					description: 'Speak now and stop recording when done',
  				});
  				break;
-@@ -92,7 +558,7 @@ const startManualRecording = defineMutation({
+@@ -92,7 +585,7 @@ const startManualRecording = defineMutation({
  					case 'no-device-selected': {
  						notify.info.execute({
  							id: toastId,
@@ -7205,7 +7233,7 @@ index b616a8e..34aca1d 100644
  							description:
  								'No microphone was selected, so we automatically connected to an available one. You can update your selection in settings.',
  							action: {
-@@ -106,7 +572,7 @@ const startManualRecording = defineMutation({
+@@ -106,7 +599,7 @@ const startManualRecording = defineMutation({
  					case 'preferred-device-unavailable': {
  						notify.info.execute({
  							id: toastId,
@@ -7214,7 +7242,7 @@ index b616a8e..34aca1d 100644
  							description:
  								"Your previously selected microphone wasn't found, so we automatically connected to an available one.",
  							action: {
-@@ -122,6 +588,22 @@ const startManualRecording = defineMutation({
+@@ -122,6 +615,22 @@ const startManualRecording = defineMutation({
  		}
  		// Track start time for duration calculation
  		manualRecordingStartTime = Date.now();
@@ -7237,7 +7265,7 @@ index b616a8e..34aca1d 100644
  		console.info('Recording started');
  		sound.playSoundIfEnabled.execute('manual-start');
  		return Ok(undefined);
-@@ -131,13 +613,19 @@ const startManualRecording = defineMutation({
+@@ -131,13 +640,19 @@ const startManualRecording = defineMutation({
  const stopManualRecording = defineMutation({
  	mutationKey: ['commands', 'stopManualRecording'] as const,
  	mutationFn: async () => {
@@ -7259,7 +7287,7 @@ index b616a8e..34aca1d 100644
  		const toastId = nanoid();
  		notify.loading.execute({
  			id: toastId,
-@@ -152,16 +640,37 @@ const stopManualRecording = defineMutation({
+@@ -152,16 +667,37 @@ const stopManualRecording = defineMutation({
  		// This allows new recordings to start while pipeline runs
  		isRecordingOperationBusy = false;
  
@@ -7299,7 +7327,7 @@ index b616a8e..34aca1d 100644
  			description: 'Your recording has been saved',
  		});
  		console.info('Recording stopped');
-@@ -184,9 +693,13 @@ const stopManualRecording = defineMutation({
+@@ -184,9 +720,13 @@ const stopManualRecording = defineMutation({
  		await processRecordingPipeline({
  			blob,
  			recordingId,
@@ -7314,7 +7342,7 @@ index b616a8e..34aca1d 100644
  		});
  
  		return Ok(undefined);
-@@ -203,22 +716,31 @@ const startVadRecording = defineMutation({
+@@ -203,22 +743,31 @@ const startVadRecording = defineMutation({
  		console.info('Starting voice activated capture');
  		notify.loading.execute({
  			id: toastId,
@@ -7349,7 +7377,7 @@ index b616a8e..34aca1d 100644
  						description: 'Your voice activated speech has been captured.',
  					});
  					console.info('Voice activated speech captured');
-@@ -234,9 +756,11 @@ const startVadRecording = defineMutation({
+@@ -234,9 +783,11 @@ const startVadRecording = defineMutation({
  					await processRecordingPipeline({
  						blob,
  						toastId,
@@ -7362,7 +7390,7 @@ index b616a8e..34aca1d 100644
  					});
  				},
  			});
-@@ -250,7 +774,7 @@ const startVadRecording = defineMutation({
+@@ -250,7 +801,7 @@ const startVadRecording = defineMutation({
  			case 'success': {
  				notify.success.execute({
  					id: toastId,
@@ -7371,7 +7399,7 @@ index b616a8e..34aca1d 100644
  					description: 'Your voice activated capture has been started.',
  				});
  				break;
-@@ -264,7 +788,7 @@ const startVadRecording = defineMutation({
+@@ -264,7 +815,7 @@ const startVadRecording = defineMutation({
  					case 'no-device-selected': {
  						notify.info.execute({
  							id: toastId,
@@ -7380,7 +7408,7 @@ index b616a8e..34aca1d 100644
  							description:
  								'No microphone was selected for VAD, so we automatically connected to an available one. You can update your selection in settings.',
  							action: {
-@@ -278,7 +802,7 @@ const startVadRecording = defineMutation({
+@@ -278,7 +829,7 @@ const startVadRecording = defineMutation({
  					case 'preferred-device-unavailable': {
  						notify.info.execute({
  							id: toastId,
@@ -7389,7 +7417,7 @@ index b616a8e..34aca1d 100644
  							description:
  								"Your previously selected VAD microphone wasn't found, so we automatically connected to an available one.",
  							action: {
-@@ -315,7 +839,7 @@ const stopVadRecording = defineMutation({
+@@ -315,7 +866,7 @@ const stopVadRecording = defineMutation({
  		}
  		notify.success.execute({
  			id: toastId,
@@ -7398,7 +7426,7 @@ index b616a8e..34aca1d 100644
  			description: 'Your voice activated capture has been stopped.',
  		});
  		sound.playSoundIfEnabled.execute('vad-stop');
-@@ -350,26 +874,39 @@ export const commands = {
+@@ -350,26 +901,39 @@ export const commands = {
  	cancelManualRecording: defineMutation({
  		mutationKey: ['commands', 'cancelManualRecording'] as const,
  		mutationFn: async () => {
@@ -7440,7 +7468,7 @@ index b616a8e..34aca1d 100644
  
  			if (cancelRecordingError) {
  				notify.error.execute({ id: toastId, ...cancelRecordingError });
-@@ -377,6 +914,8 @@ export const commands = {
+@@ -377,6 +941,8 @@ export const commands = {
  			}
  			switch (cancelRecordingResult.status) {
  				case 'no-recording': {
@@ -7449,7 +7477,7 @@ index b616a8e..34aca1d 100644
  					notify.info.execute({
  						id: toastId,
  						title: 'No active recording',
-@@ -388,9 +927,10 @@ export const commands = {
+@@ -388,9 +954,10 @@ export const commands = {
  					// Session cleanup is now handled internally by the recorder service
  					// Reset start time if recording was cancelled
  					manualRecordingStartTime = null;
@@ -7461,7 +7489,7 @@ index b616a8e..34aca1d 100644
  						description: 'Recording cancelled successfully',
  					});
  					sound.playSoundIfEnabled.execute('manual-cancel');
-@@ -443,7 +983,7 @@ export const commands = {
+@@ -443,7 +1010,7 @@ export const commands = {
  
  			if (invalidFiles.length > 0) {
  				notify.warning.execute({
@@ -7470,7 +7498,7 @@ index b616a8e..34aca1d 100644
  					description: `${invalidFiles.length} file(s) were not audio or video files`,
  				});
  			}
-@@ -465,7 +1005,7 @@ export const commands = {
+@@ -465,7 +1032,7 @@ export const commands = {
  					await processRecordingPipeline({
  						blob: audioBlob,
  						toastId,
@@ -7479,7 +7507,7 @@ index b616a8e..34aca1d 100644
  						completionDescription: file.name,
  					});
  				}),
-@@ -497,7 +1037,7 @@ export const commands = {
+@@ -497,7 +1064,7 @@ export const commands = {
  
  			if (!transformationId) {
  				return WhisperingErr({
@@ -7488,7 +7516,7 @@ index b616a8e..34aca1d 100644
  					description: 'Please select a transformation in settings first.',
  					action: {
  						type: 'link',
-@@ -513,7 +1053,7 @@ export const commands = {
+@@ -513,7 +1080,7 @@ export const commands = {
  
  			if (getTransformationError) {
  				return WhisperingErr({
@@ -7497,7 +7525,7 @@ index b616a8e..34aca1d 100644
  					serviceError: getTransformationError,
  				});
  			}
-@@ -521,7 +1061,7 @@ export const commands = {
+@@ -521,7 +1088,7 @@ export const commands = {
  			if (!transformation) {
  				settings.updateKey('transformations.selectedTransformationId', null);
  				return WhisperingErr({
@@ -7506,7 +7534,7 @@ index b616a8e..34aca1d 100644
  					description:
  						'The selected transformation no longer exists. Please select a different one.',
  					action: {
-@@ -538,14 +1078,14 @@ export const commands = {
+@@ -538,14 +1105,14 @@ export const commands = {
  
  			if (readClipboardError) {
  				return WhisperingErr({
@@ -7523,7 +7551,7 @@ index b616a8e..34aca1d 100644
  					description: 'Please copy some text before running a transformation.',
  				});
  			}
-@@ -554,7 +1094,7 @@ export const commands = {
+@@ -554,7 +1121,7 @@ export const commands = {
  			const toastId = nanoid();
  			notify.loading.execute({
  				id: toastId,
@@ -7532,7 +7560,7 @@ index b616a8e..34aca1d 100644
  				description: 'Transforming your clipboard text...',
  			});
  
-@@ -574,6 +1114,9 @@ export const commands = {
+@@ -574,6 +1141,9 @@ export const commands = {
  			await delivery.deliverTransformationResult.execute({
  				text: output,
  				toastId,
@@ -7542,7 +7570,7 @@ index b616a8e..34aca1d 100644
  			});
  
  			return Ok(undefined);
-@@ -600,23 +1143,222 @@ export const commands = {
+@@ -600,23 +1170,222 @@ export const commands = {
   * This flexibility allows different recording methods to control ID generation at the
   * appropriate point in their respective pipelines.
   */
@@ -7767,7 +7795,7 @@ index b616a8e..34aca1d 100644
  		id: newRecordingId,
  		title: '',
  		subtitle: '',
-@@ -624,8 +1366,17 @@ async function processRecordingPipeline({
+@@ -624,8 +1393,17 @@ async function processRecordingPipeline({
  		createdAt: now,
  		updatedAt: now,
  		transcribedText: '',
@@ -7787,7 +7815,7 @@ index b616a8e..34aca1d 100644
  
  	const { error: createRecordingError } = await db.recordings.create.execute({
  		recording,
-@@ -633,10 +1384,15 @@ async function processRecordingPipeline({
+@@ -633,10 +1411,15 @@ async function processRecordingPipeline({
  	});
  
  	if (createRecordingError) {
@@ -7804,7 +7832,7 @@ index b616a8e..34aca1d 100644
  			description: createRecordingError.message,
  			action: { type: 'more-details', error: createRecordingError },
  		});
-@@ -649,51 +1405,135 @@ async function processRecordingPipeline({
+@@ -649,51 +1432,137 @@ async function processRecordingPipeline({
  		description: completionDescription,
  	});
  
@@ -7902,13 +7930,14 @@ index b616a8e..34aca1d 100644
 +				source: 'transcription',
 +				activeApp,
 +			});
-+		lastDictation.record({
++		recordCompletedDictation({
 +			rawText: transcribedText,
 +			deliveredText: autoAppliedText,
 +			targetProcessName:
 +				transcriptionOutcome?.pasteOutcome?.targetProcessName ??
 +				targetProcessName,
 +			recordingId: recording.id,
++			timestamp: recording.timestamp,
 +		});
 +		if (transcriptionOutcome) {
 +			applyDeliveryOverlayFeedback(transcriptionOutcome);
@@ -7937,12 +7966,13 @@ index b616a8e..34aca1d 100644
 +				source: 'transcription',
 +				activeApp,
 +			});
-+		lastDictation.record({
++		recordCompletedDictation({
 +			rawText: transcribedText,
 +			deliveredText: autoAppliedText,
 +			targetProcessName:
 +				stage1Outcome?.pasteOutcome?.targetProcessName ?? targetProcessName,
 +			recordingId: recording.id,
++			timestamp: recording.timestamp,
 +		});
 +		if (stage1Outcome) {
 +			applyDeliveryOverlayFeedback(stage1Outcome);
@@ -7956,7 +7986,7 @@ index b616a8e..34aca1d 100644
  			description: getTransformationError.message,
  			action: {
  				type: 'more-details',
-@@ -703,10 +1543,32 @@ async function processRecordingPipeline({
+@@ -703,10 +1572,33 @@ async function processRecordingPipeline({
  		return;
  	}
  
@@ -7976,12 +8006,13 @@ index b616a8e..34aca1d 100644
 +				source: 'transcription',
 +				activeApp,
 +			});
-+		lastDictation.record({
++		recordCompletedDictation({
 +			rawText: transcribedText,
 +			deliveredText: autoAppliedText,
 +			targetProcessName:
 +				stage1Outcome?.pasteOutcome?.targetProcessName ?? targetProcessName,
 +			recordingId: recording.id,
++			timestamp: recording.timestamp,
 +		});
 +		if (stage1Outcome) {
 +			applyDeliveryOverlayFeedback(stage1Outcome);
@@ -7992,7 +8023,7 @@ index b616a8e..34aca1d 100644
  			description:
  				'No matching transformation found. Please select a different transformation.',
  			action: {
-@@ -718,37 +1580,233 @@ async function processRecordingPipeline({
+@@ -718,37 +1610,237 @@ async function processRecordingPipeline({
  		return;
  	}
  
@@ -8062,12 +8093,13 @@ index b616a8e..34aca1d 100644
 +				source: 'transformation',
 +				activeApp,
 +			});
-+		lastDictation.record({
++		recordCompletedDictation({
 +			rawText: transcribedText,
 +			deliveredText: savedText,
 +			targetProcessName:
 +				skipOutcome?.pasteOutcome?.targetProcessName ?? targetProcessName,
 +			recordingId: recording.id,
++			timestamp: recording.timestamp,
 +		});
 +		if (skipOutcome) {
 +			applyDeliveryOverlayFeedback(skipOutcome);
@@ -8151,11 +8183,12 @@ index b616a8e..34aca1d 100644
 +					: preFixed,
 +			},
 +		);
-+		lastDictation.record({
++		recordCompletedDictation({
 +			rawText: transcribedText,
 +			deliveredText: preFixed,
 +			targetProcessName: fallbackProcessName,
 +			recordingId: recording.id,
++			timestamp: recording.timestamp,
 +		});
 +		if (transformError) {
 +			notify.error.execute({ id: transformToastId, ...transformError });
@@ -8176,11 +8209,12 @@ index b616a8e..34aca1d 100644
 +					: preFixed,
 +			},
 +		);
-+		lastDictation.record({
++		recordCompletedDictation({
 +			rawText: transcribedText,
 +			deliveredText: preFixed,
 +			targetProcessName: fallbackProcessName,
 +			recordingId: recording.id,
++			timestamp: recording.timestamp,
 +		});
  		notify.error.execute({
  			id: transformToastId,
@@ -8225,12 +8259,13 @@ index b616a8e..34aca1d 100644
 +			activeApp,
 +			guardReason: guardFallbackReason,
 +		});
-+	lastDictation.record({
++	recordCompletedDictation({
 +		rawText: transcribedText,
 +		deliveredText: transformationRun.output,
 +		targetProcessName:
 +			transformOutcome?.pasteOutcome?.targetProcessName ?? targetProcessName,
 +		recordingId: recording.id,
++		timestamp: recording.timestamp,
  	});
 +
 +	if (transformOutcome) {
@@ -9107,7 +9142,7 @@ index e70b77c..da0aff5 100644
  				});
  			}
 diff --git a/apps/whispering/src/lib/query/isomorphic/index.ts b/apps/whispering/src/lib/query/isomorphic/index.ts
-index 5498767..5aa6a74 100644
+index 5498767..d2221d9 100644
 --- a/apps/whispering/src/lib/query/isomorphic/index.ts
 +++ b/apps/whispering/src/lib/query/isomorphic/index.ts
 @@ -2,6 +2,7 @@ import { commands } from './actions';
@@ -9118,7 +9153,15 @@ index 5498767..5aa6a74 100644
  import { download } from './download';
  import { notify } from './notify';
  import { recorder } from './recorder';
-@@ -20,6 +21,7 @@ export const rpc = {
+@@ -10,6 +11,7 @@ import { sound } from './sound';
+ import { text } from './text';
+ import { transcription } from './transcription';
+ import { transformer } from './transformer';
++import { usageStats } from './usage-stats';
+ 
+ /**
+  * Cross-platform RPC namespace.
+@@ -20,12 +22,14 @@ export const rpc = {
  	text,
  	commands,
  	db,
@@ -9126,6 +9169,13 @@ index 5498767..5aa6a74 100644
  	download,
  	recorder,
  	localShortcuts,
+ 	sound,
+ 	transcription,
+ 	transformer,
++	usageStats,
+ 	notify,
+ 	delivery,
+ };
 diff --git a/apps/whispering/src/lib/query/isomorphic/notify.ts b/apps/whispering/src/lib/query/isomorphic/notify.ts
 index 979f1af..709fe53 100644
 --- a/apps/whispering/src/lib/query/isomorphic/notify.ts
@@ -13697,7 +13747,7 @@ index 801b28c..7d453df 100644
  					if (result.issues) {
  						throw new Error(
 diff --git a/apps/whispering/src/lib/services/isomorphic/index.ts b/apps/whispering/src/lib/services/isomorphic/index.ts
-index c2c210c..73dd297 100644
+index c2c210c..9822ca1 100644
 --- a/apps/whispering/src/lib/services/isomorphic/index.ts
 +++ b/apps/whispering/src/lib/services/isomorphic/index.ts
 @@ -1,6 +1,8 @@
@@ -13709,7 +13759,15 @@ index c2c210c..73dd297 100644
  import { DownloadServiceLive } from './download';
  import { LocalShortcutManagerLive } from './local-shortcut-manager';
  import { NotificationServiceLive } from './notifications';
-@@ -17,9 +19,11 @@ import * as transcriptions from './transcription';
+@@ -10,6 +12,7 @@ import { PlaySoundServiceLive } from './sound';
+ import { TextServiceLive } from './text';
+ import { ToastServiceLive } from './toast';
+ import * as transcriptions from './transcription';
++import { UsageStatsServiceLive } from './usage-stats';
+ 
+ /**
+  * Cross-platform services.
+@@ -17,9 +20,11 @@ import * as transcriptions from './transcription';
   */
  export const services = {
  	analytics: AnalyticsServiceLive,
@@ -13721,6 +13779,12 @@ index c2c210c..73dd297 100644
  	download: DownloadServiceLive,
  	localShortcutManager: LocalShortcutManagerLive,
  	notification: NotificationServiceLive,
+@@ -28,4 +33,5 @@ export const services = {
+ 	os: OsServiceLive,
+ 	sound: PlaySoundServiceLive,
+ 	transcriptions,
++	usageStats: UsageStatsServiceLive,
+ } as const;
 diff --git a/apps/whispering/src/lib/services/isomorphic/notifications/types.ts b/apps/whispering/src/lib/services/isomorphic/notifications/types.ts
 index 0d6c1d1..f44c387 100644
 --- a/apps/whispering/src/lib/services/isomorphic/notifications/types.ts
@@ -24153,14 +24217,15 @@ index 8b6e691..907538b 100644
  			{@render children()}
  		</AppLayout>
 diff --git a/apps/whispering/src/routes/(app)/+page.svelte b/apps/whispering/src/routes/(app)/+page.svelte
-index b056c22..516c536 100644
+index b056c22..733cce0 100644
 --- a/apps/whispering/src/routes/(app)/+page.svelte
 +++ b/apps/whispering/src/routes/(app)/+page.svelte
-@@ -1,26 +1,43 @@
+@@ -1,26 +1,50 @@
  <script lang="ts">
  	import { commandCallbacks } from '$lib/commands';
 -	import NavItems from '$lib/components/NavItems.svelte';
 -	import TranscriptDialog from '$lib/components/copyable/TranscriptDialog.svelte';
++	import HomeUsageStatsCards from '$lib/components/HomeUsageStatsCards.svelte';
 +	import VoiceWaveform from '$lib/components/VoiceWaveform.svelte';
 +	import TextPreviewDialog from '$lib/components/copyable/TextPreviewDialog.svelte';
  	import {
@@ -24185,6 +24250,7 @@ index b056c22..516c536 100644
 +	import { formatSpeachesModelLabel } from '$lib/services/isomorphic/transcription/self-hosted/speaches';
 +	import { resolveModelLedHealth } from '$lib/services/isomorphic/transcription-profiles';
  	import { desktopServices, services } from '$lib/services';
++	import type { Recording } from '$lib/services/isomorphic/db';
 +	import {
 +		getSelectedTranscriptionService,
 +		isTranscriptionServiceConfigured,
@@ -24195,6 +24261,11 @@ index b056c22..516c536 100644
 +		getProviderPreset,
 +		isLoopbackUrl,
 +	} from '$lib/services/isomorphic/providers';
++	import {
++		lastDictation,
++		peekAppliedAutoRules,
++		type QuickCorrectSource,
++	} from '$lib/stores/last-dictation.svelte';
 +	import {
 +		ensureProvidersMigrated,
 +		providers,
@@ -24210,7 +24281,7 @@ index b056c22..516c536 100644
  	import {
  		ACCEPT_AUDIO,
  		ACCEPT_VIDEO,
-@@ -28,37 +45,353 @@
+@@ -28,37 +52,437 @@
  		MEGABYTE,
  	} from '@epicenter/ui/file-drop-zone';
  	import * as Kbd from '@epicenter/ui/kbd';
@@ -24223,6 +24294,7 @@ index b056c22..516c536 100644
 +	import AudioWaveformIcon from '@lucide/svelte/icons/audio-waveform';
 +	import BookMarkedIcon from '@lucide/svelte/icons/book-marked';
 +	import MicIcon from '@lucide/svelte/icons/mic';
++	import SpellCheckIcon from '@lucide/svelte/icons/spell-check';
 +	import SquareIcon from '@lucide/svelte/icons/square';
 +	import UploadIcon from '@lucide/svelte/icons/upload';
 +	import XIcon from '@lucide/svelte/icons/x';
@@ -24538,6 +24610,89 @@ index b056c22..516c536 100644
 +			: 'transcript',
 +	);
 +
++	let quickCorrectRequestSeq = 0;
++	let correctingRecordingId = $state<string | null>(null);
++
++	function openQuickCorrectForFeatured() {
++		if (!latestRecording) return;
++		quickCorrectRequestSeq += 1;
++		const matchingSnapshot =
++			lastDictation.current?.recordingId === latestRecording.id
++				? lastDictation.current
++				: null;
++		const raw = latestRawText.trim();
++		const transformed = latestTransformedText.trim();
++		const snapshotDelivered = matchingSnapshot?.deliveredText.trim() ?? '';
++		const delivered = transformed || snapshotDelivered || raw;
++		if (!raw && !delivered) return;
++		const usedDeliveredVariant = Boolean(transformed || snapshotDelivered);
++		const preferredSource: QuickCorrectSource = transformed
++			? activeOutputTab === 'raw'
++				? 'raw'
++				: 'delivered'
++			: snapshotDelivered && snapshotDelivered !== raw
++				? 'delivered'
++				: 'raw';
++		lastDictation.openQuickCorrect({
++			rawText: raw || delivered,
++			deliveredText: delivered,
++			preferredSource,
++			recordingId: latestRecording.id,
++			targetProcessName:
++				matchingSnapshot?.targetProcessName ??
++				latestRecording.activeApp ??
++				null,
++			appliedAutoRules: usedDeliveredVariant
++				? (matchingSnapshot?.appliedAutoRules ??
++					peekAppliedAutoRules(latestRecording.id))
++				: [],
++			timestamp: Date.parse(latestRecording.timestamp) || Date.now(),
++		});
++	}
++
++	async function openQuickCorrectForRecording(rec: Recording) {
++		const raw = (rec.transcribedText ?? '').trim();
++		if (!raw) return;
++		const reqSeq = ++quickCorrectRequestSeq;
++		correctingRecordingId = rec.id;
++		const matchingSnapshot =
++			lastDictation.current?.recordingId === rec.id
++				? lastDictation.current
++				: null;
++		let completedOutput = '';
++		try {
++			const { data: runs } = await services.db.runs.getByRecordingId(rec.id);
++			const completed = runs?.find(
++				(run) => run.status === 'completed' && run.output.trim().length > 0,
++			);
++			if (completed?.status === 'completed') {
++				completedOutput = completed.output.trim();
++			}
++		} catch {
++			// Fall back to raw transcript when transformation history cannot be read.
++		} finally {
++			if (correctingRecordingId === rec.id) {
++				correctingRecordingId = null;
++			}
++		}
++		if (reqSeq !== quickCorrectRequestSeq) return;
++		const snapshotDelivered = matchingSnapshot?.deliveredText.trim() ?? '';
++		const delivered = completedOutput || snapshotDelivered || raw;
++		const usedDeliveredVariant = Boolean(completedOutput || snapshotDelivered);
++		lastDictation.openQuickCorrect({
++			rawText: raw,
++			deliveredText: delivered,
++			preferredSource: 'raw',
++			recordingId: rec.id,
++			targetProcessName:
++				matchingSnapshot?.targetProcessName ?? rec.activeApp ?? null,
++			appliedAutoRules: usedDeliveredVariant
++				? (matchingSnapshot?.appliedAutoRules ?? peekAppliedAutoRules(rec.id))
++				: [],
++			timestamp: Date.parse(rec.timestamp) || Date.now(),
++		});
++	}
++
 +	function formatTimestamp(iso: string) {
 +		const parsed = new Date(iso);
 +		if (Number.isNaN(parsed.getTime())) return '';
@@ -24569,7 +24724,7 @@ index b056c22..516c536 100644
  	const AUDIO_EXTENSIONS = [
  		'mp3',
  		'wav',
-@@ -81,11 +414,10 @@
+@@ -81,11 +505,10 @@
  		'm4v',
  	] as const;
  
@@ -24582,7 +24737,7 @@ index b056c22..516c536 100644
  		if (!window.__TAURI_INTERNALS__) return;
  		try {
  			const { getCurrentWebview } = await import('@tauri-apps/api/webview');
-@@ -106,7 +438,6 @@
+@@ -106,7 +529,6 @@
  					if (event.payload.type !== 'drop' || event.payload.paths.length === 0)
  						return;
  
@@ -24590,7 +24745,7 @@ index b056c22..516c536 100644
  					const pathResults = await Promise.all(
  						event.payload.paths.map(async (path) => ({
  							path,
-@@ -119,7 +450,7 @@
+@@ -119,7 +541,7 @@
  
  					if (validPaths.length === 0) {
  						rpc.notify.warning.execute({
@@ -24599,7 +24754,7 @@ index b056c22..516c536 100644
  							description: 'Please drop audio or video files',
  						});
  						return;
-@@ -127,13 +458,12 @@
+@@ -127,13 +549,12 @@
  
  					await settings.switchRecordingMode('upload');
  
@@ -24614,7 +24769,7 @@ index b056c22..516c536 100644
  							description: error.message,
  						});
  						return;
-@@ -146,7 +476,7 @@
+@@ -146,15 +567,15 @@
  			);
  		} catch (error) {
  			rpc.notify.error.execute({
@@ -24623,15 +24778,16 @@ index b056c22..516c536 100644
  				description: `${error}`,
  			});
  		}
-@@ -154,7 +484,6 @@
+ 	});
  
  	onDestroy(() => {
++		quickCorrectRequestSeq += 1;
  		unlistenDragDrop?.();
 -		// Clean up audio URL when component unmounts to prevent memory leaks
  		if (latestRecording?.id) {
  			services.db.recordings.revokeAudioUrl(latestRecording.id);
  		}
-@@ -162,247 +491,452 @@
+@@ -162,247 +583,486 @@
  </script>
  
  <svelte:head>
@@ -24866,6 +25022,9 @@ index b056c22..516c536 100644
 +				/>
 +			</a>
 +		</section>
++
++		<!-- Tier 1.5: Usage Overview Split KPI Cards (Scheme C) -->
++		<HomeUsageStatsCards />
 +
 +		<!-- Tier 2: Hero Audio Waveform Stage (Murmure skeleton x B1 M3 Tonal warmth) -->
 +		<section
@@ -25240,14 +25399,30 @@ index b056c22..516c536 100644
 +							{/if}
 +						</div>
 +
-+						<CopyButton
-+							text={activeTabText}
-+							copyFn={createCopyFn(activeTabLabel)}
-+							disabled={!activeTabText.trim()}
-+							variant="outline"
-+							size="icon"
-+							class="size-8 shrink-0 rounded-full"
-+						/>
++						<div class="flex shrink-0 items-center gap-1.5">
++							<Button
++								type="button"
++								variant="outline"
++								size="sm"
++								disabled={!activeTabText.trim() ||
++									latestRecording.transcriptionStatus === 'TRANSCRIBING'}
++								onclick={openQuickCorrectForFeatured}
++								title="Correct misheard words and teach dictionary"
++								class="h-8 gap-1.5 rounded-full px-3 text-xs"
++							>
++								<SpellCheckIcon class="size-3.5" />
++								<span>Correct</span>
++							</Button>
++
++							<CopyButton
++								text={activeTabText}
++								copyFn={createCopyFn(activeTabLabel)}
++								disabled={!activeTabText.trim()}
++								variant="outline"
++								size="icon"
++								class="size-8 shrink-0 rounded-full"
++							/>
++						</div>
 +					</div>
 +
 +					{#if blobUrl}
@@ -25269,10 +25444,13 @@ index b056c22..516c536 100644
 +							<div
 +								class="voice-tonal-pill flex items-center justify-between gap-3 px-4 py-2.5 transition-colors hover:bg-accent/35"
 +							>
-+								<p class="min-w-0 flex-1 truncate text-xs text-foreground/90">
++								<p
++									data-no-translate
++									class="min-w-0 flex-1 truncate text-xs text-foreground/90"
++								>
 +									{rec.transcribedText}
 +								</p>
-+								<div class="flex shrink-0 items-center gap-2">
++								<div class="flex shrink-0 items-center gap-1.5">
 +									{#if rec.timestamp}
 +										<span
 +											class="font-mono text-[11px] tabular-nums text-muted-foreground"
@@ -25281,6 +25459,18 @@ index b056c22..516c536 100644
 +											{formatTimestamp(rec.timestamp)}
 +										</span>
 +									{/if}
++									<Button
++										type="button"
++										variant="ghost"
++										size="sm"
++										disabled={correctingRecordingId === rec.id}
++										onclick={() => void openQuickCorrectForRecording(rec)}
++										title="Correct misheard words and teach dictionary"
++										class="h-7 gap-1 rounded-full px-2 text-xs text-muted-foreground hover:text-foreground"
++									>
++										<SpellCheckIcon class="size-3.5" />
++										<span>Correct</span>
++									</Button>
 +									<CopyButton
 +										text={rec.transcribedText}
 +										copyFn={createCopyFn('transcript')}

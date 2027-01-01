@@ -1,5 +1,7 @@
 import type { AppliedAutoRule } from '$lib/services/isomorphic/dictionary/autoApply';
 
+export type QuickCorrectSource = 'delivered' | 'raw';
+
 export type LastDictationSnapshot = {
 	rawText: string;
 	deliveredText: string;
@@ -7,6 +9,20 @@ export type LastDictationSnapshot = {
 	recordingId: string | null;
 	appliedAutoRules: AppliedAutoRule[];
 	timestamp: number;
+};
+
+export type QuickCorrectTarget = LastDictationSnapshot & {
+	preferredSource?: QuickCorrectSource;
+};
+
+export type OpenQuickCorrectInput = {
+	rawText?: string;
+	deliveredText: string;
+	targetProcessName?: string | null;
+	recordingId?: string | null;
+	appliedAutoRules?: readonly AppliedAutoRule[];
+	preferredSource?: QuickCorrectSource;
+	timestamp?: number;
 };
 
 type CachedAutoRulesEntry = {
@@ -63,17 +79,34 @@ export function peekAppliedAutoRules(
 
 export const lastDictation = (() => {
 	let snapshot = $state<LastDictationSnapshot | null>(null);
+	let overrideTarget = $state<QuickCorrectTarget | null>(null);
 	let quickCorrectOpen = $state(false);
+	let openSeq = $state(0);
 
 	return {
 		get current() {
 			return snapshot;
 		},
+		get activeTarget(): QuickCorrectTarget | null {
+			return overrideTarget ?? snapshot;
+		},
+		get hasExplicitTarget() {
+			return overrideTarget !== null;
+		},
+		get openSeq() {
+			return openSeq;
+		},
 		get quickCorrectOpen() {
 			return quickCorrectOpen;
 		},
 		set quickCorrectOpen(value: boolean) {
+			if (value && !quickCorrectOpen) {
+				openSeq += 1;
+			}
 			quickCorrectOpen = value;
+			if (!value) {
+				overrideTarget = null;
+			}
 		},
 		record(input: {
 			rawText: string;
@@ -95,11 +128,35 @@ export const lastDictation = (() => {
 				timestamp: Date.now(),
 			};
 		},
-		openQuickCorrect() {
+		openQuickCorrect(target?: OpenQuickCorrectInput) {
+			if (target) {
+				const rawTrimmed = target.rawText?.trim() ?? '';
+				const deliveredTrimmed = target.deliveredText.trim();
+				const rawText = rawTrimmed ? target.rawText! : target.deliveredText;
+				const deliveredText = deliveredTrimmed
+					? target.deliveredText
+					: rawText;
+				const rules = target.appliedAutoRules
+					? [...target.appliedAutoRules]
+					: peekAppliedAutoRules(target.recordingId);
+				overrideTarget = {
+					rawText,
+					deliveredText,
+					targetProcessName: target.targetProcessName ?? null,
+					recordingId: target.recordingId ?? null,
+					appliedAutoRules: rules,
+					timestamp: target.timestamp ?? Date.now(),
+					preferredSource: target.preferredSource,
+				};
+			} else {
+				overrideTarget = null;
+			}
+			openSeq += 1;
 			quickCorrectOpen = true;
 		},
 		closeQuickCorrect() {
 			quickCorrectOpen = false;
+			overrideTarget = null;
 		},
 	};
 })();

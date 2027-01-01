@@ -3,13 +3,23 @@
 	import { Button } from '@epicenter/ui/button';
 	import * as Dialog from '@epicenter/ui/dialog';
 	import { Input } from '@epicenter/ui/input';
+	import { Spinner } from '@epicenter/ui/spinner';
 	import { Switch } from '@epicenter/ui/switch';
+	import { createQuery } from '@tanstack/svelte-query';
 	import { rpc } from '$lib/query';
 	import { extractEditPairs } from '$lib/services/isomorphic/dictionary/editDiff';
 	import { classifyCorrectionPair } from '$lib/services/isomorphic/dictionary/phonetics';
-	import { lastDictation } from '$lib/stores/last-dictation.svelte';
+	import {
+		lastDictation,
+		peekAppliedAutoRules,
+		type QuickCorrectSource,
+		type QuickCorrectTarget,
+	} from '$lib/stores/last-dictation.svelte';
 
 	let mode = $state<'text' | 'pair'>('text');
+	let textSource = $state<QuickCorrectSource>('delivered');
+	let committedTarget = $state<QuickCorrectTarget | null>(null);
+	let committedHasExplicitTarget = $state(false);
 	let editedText = $state('');
 	let pairWrong = $state('');
 	let pairRight = $state('');
@@ -18,19 +28,150 @@
 	let feedback = $state('');
 	let errorMsg = $state('');
 
-	const snapshot = $derived(lastDictation.current);
+	let prevOpenSeq = -1;
+	let hasUserInteracted = false;
+	let initializedTargetKey: string | null = null;
+
+	const needsFallback = $derived(
+		lastDictation.quickCorrectOpen && !lastDictation.activeTarget,
+	);
+
+	const fallbackRecordingsQuery = createQuery(() => ({
+		...rpc.db.recordings.getAll.options,
+		enabled: needsFallback,
+	}));
+
+	const fallbackRecording = $derived.by(() => {
+		if (!needsFallback) return null;
+		const list = fallbackRecordingsQuery.data ?? [];
+		return (
+			list.find((r) => (r.transcribedText ?? '').trim().length > 0) ?? null
+		);
+	});
+
+	const fallbackRunsQuery = createQuery(() => ({
+		...rpc.db.runs.getByRecordingId(() => fallbackRecording?.id ?? '').options,
+		enabled: needsFallback && Boolean(fallbackRecording?.id),
+	}));
+
+	const isHydratingFallback = $derived(
+		needsFallback &&
+			(fallbackRecordingsQuery.isPending ||
+				(Boolean(fallbackRecording) && fallbackRunsQuery.isPending)),
+	);
+
+	const resolvedTarget = $derived.by<QuickCorrectTarget | null>(() => {
+		if (lastDictation.activeTarget) return lastDictation.activeTarget;
+		if (!fallbackRecording) return null;
+		const rawText = fallbackRecording.transcribedText.trim();
+		if (!rawText) return null;
+		const completedRun = (fallbackRunsQuery.data ?? []).find(
+			(run) => run.status === 'completed' && run.output.trim().length > 0,
+		);
+		const deliveredText =
+			completedRun?.status === 'completed'
+				? completedRun.output.trim()
+				: rawText;
+		return {
+			rawText,
+			deliveredText,
+			targetProcessName: fallbackRecording.activeApp ?? null,
+			recordingId: fallbackRecording.id,
+			appliedAutoRules:
+				completedRun?.status === 'completed'
+					? peekAppliedAutoRules(fallbackRecording.id)
+					: [],
+			timestamp: Date.parse(fallbackRecording.timestamp) || Date.now(),
+			preferredSource: completedRun ? 'delivered' : 'raw',
+		};
+	});
+
+	const hasDistinctSources = $derived(
+		Boolean(
+			committedTarget &&
+				committedTarget.rawText.trim() &&
+				committedTarget.deliveredText.trim() &&
+				committedTarget.rawText.trim() !==
+					committedTarget.deliveredText.trim(),
+		),
+	);
+
+	const baseText = $derived.by(() => {
+		if (!committedTarget) return '';
+		if (textSource === 'raw' && committedTarget.rawText.trim()) {
+			return committedTarget.rawText;
+		}
+		return committedTarget.deliveredText || committedTarget.rawText;
+	});
 
 	$effect(() => {
-		if (lastDictation.quickCorrectOpen) {
-			editedText = snapshot?.deliveredText ?? '';
-			mode = snapshot?.deliveredText ? 'text' : 'pair';
+		const isOpen = lastDictation.quickCorrectOpen;
+		const currentOpenSeq = lastDictation.openSeq;
+		if (!isOpen) {
+			hasUserInteracted = false;
+			initializedTargetKey = null;
+			return;
+		}
+
+		if (currentOpenSeq !== prevOpenSeq) {
+			prevOpenSeq = currentOpenSeq;
+			hasUserInteracted = false;
+			initializedTargetKey = null;
+			committedTarget = null;
+			committedHasExplicitTarget = lastDictation.hasExplicitTarget;
+			mode = 'text';
+			textSource = 'delivered';
+			editedText = '';
 			pairWrong = '';
 			pairRight = '';
 			forceLearn = false;
 			feedback = '';
 			errorMsg = '';
 		}
+
+		if (isHydratingFallback || hasUserInteracted) return;
+
+		const targetKey = resolvedTarget
+			? `${currentOpenSeq}:${resolvedTarget.recordingId ?? ''}:${resolvedTarget.timestamp}:${resolvedTarget.preferredSource ?? ''}:${resolvedTarget.deliveredText}:${resolvedTarget.rawText}`
+			: `${currentOpenSeq}:none`;
+		if (targetKey === initializedTargetKey) return;
+		initializedTargetKey = targetKey;
+		committedTarget = resolvedTarget;
+		committedHasExplicitTarget = lastDictation.hasExplicitTarget;
+
+		if (resolvedTarget) {
+			const hasRaw = resolvedTarget.rawText.trim().length > 0;
+			const hasDelivered = resolvedTarget.deliveredText.trim().length > 0;
+			const initialSource: QuickCorrectSource =
+				resolvedTarget.preferredSource === 'raw' && hasRaw
+					? 'raw'
+					: hasDelivered
+						? 'delivered'
+						: 'raw';
+			textSource = initialSource;
+			editedText =
+				initialSource === 'raw'
+					? resolvedTarget.rawText
+					: resolvedTarget.deliveredText;
+			mode = editedText.trim() ? 'text' : 'pair';
+		} else {
+			textSource = 'delivered';
+			editedText = '';
+			mode = 'pair';
+		}
 	});
+
+	function selectTextSource(next: QuickCorrectSource) {
+		if (!committedTarget || textSource === next) return;
+		hasUserInteracted = true;
+		textSource = next;
+		editedText =
+			next === 'raw'
+				? committedTarget.rawText
+				: committedTarget.deliveredText;
+		errorMsg = '';
+		feedback = '';
+	}
 
 	const previewPairs = $derived.by(() => {
 		if (mode === 'pair') {
@@ -48,10 +189,10 @@
 				},
 			];
 		}
-		if (!snapshot?.deliveredText || editedText === snapshot.deliveredText) {
+		if (!baseText || editedText === baseText) {
 			return [];
 		}
-		return extractEditPairs(snapshot.deliveredText, editedText).map((pair) => ({
+		return extractEditPairs(baseText, editedText).map((pair) => ({
 			...pair,
 			verdict: classifyCorrectionPair(
 				pair.wrong,
@@ -72,7 +213,14 @@
 
 	async function submit(event?: Event) {
 		event?.preventDefault();
-		if (saving) return;
+		if (saving || isHydratingFallback) return;
+		if (
+			mode === 'text'
+				? !baseText || editedText === baseText
+				: !pairWrong.trim() || !pairRight.trim()
+		) {
+			return;
+		}
 		saving = true;
 		feedback = '';
 		errorMsg = '';
@@ -83,13 +231,16 @@
 						wrong: pairWrong.trim(),
 						right: pairRight.trim(),
 						force: forceLearn,
-						targetApp: snapshot?.targetProcessName ?? 'quick-correct',
+						targetApp: committedTarget?.targetProcessName ?? 'quick-correct',
 					})
 				: await rpc.dictionary.observeUserEdit.execute({
-						original: snapshot?.deliveredText ?? '',
+						original: baseText,
 						edited: editedText,
-						targetApp: snapshot?.targetProcessName ?? 'quick-correct',
-						appliedAutoRules: snapshot?.appliedAutoRules ?? [],
+						targetApp: committedTarget?.targetProcessName ?? 'quick-correct',
+						appliedAutoRules:
+							textSource === 'delivered'
+								? (committedTarget?.appliedAutoRules ?? [])
+								: [],
 						mode: 'explicit',
 						force: forceLearn,
 						kind: 'manual_quick_correct',
@@ -123,6 +274,7 @@
 		void rpc.notify.success.execute({
 			title: 'Dictionary updated',
 			description: feedback,
+			forceToast: true,
 		});
 		lastDictation.closeQuickCorrect();
 	}
@@ -143,47 +295,93 @@
 >
 	<Dialog.Content class="max-h-[85vh] overflow-y-auto sm:max-w-lg">
 		<Dialog.Header>
-			<Dialog.Title>Quick-Correct Last Dictation</Dialog.Title>
+			<Dialog.Title>
+				{committedHasExplicitTarget
+					? 'Quick-Correct Dictation'
+					: 'Quick-Correct Last Dictation'}
+			</Dialog.Title>
 			<Dialog.Description>
 				Fix misheard terms manually for apps that do not expose editable text.
 			</Dialog.Description>
 		</Dialog.Header>
 
-		<div class="flex gap-2">
-			<Button
-				size="sm"
-				variant={mode === 'text' ? 'secondary' : 'ghost'}
-				disabled={!snapshot?.deliveredText}
-				onclick={() => (mode = 'text')}
-			>
-				Edit Last Text
-			</Button>
-			<Button
-				size="sm"
-				variant={mode === 'pair' ? 'secondary' : 'ghost'}
-				onclick={() => (mode = 'pair')}
-			>
-				Direct Pair
-			</Button>
+		<div class="flex flex-wrap items-center justify-between gap-2">
+			<div class="flex gap-2">
+				<Button
+					size="sm"
+					variant={mode === 'text' ? 'secondary' : 'ghost'}
+					disabled={!baseText && !isHydratingFallback}
+					onclick={() => {
+						hasUserInteracted = true;
+						mode = 'text';
+					}}
+				>
+					{committedHasExplicitTarget ? 'Edit Text' : 'Edit Last Text'}
+				</Button>
+				<Button
+					size="sm"
+					variant={mode === 'pair' ? 'secondary' : 'ghost'}
+					onclick={() => {
+						hasUserInteracted = true;
+						mode = 'pair';
+					}}
+				>
+					Direct Pair
+				</Button>
+			</div>
+
+			{#if mode === 'text' && hasDistinctSources}
+				<div
+					class="inline-flex items-center gap-0.5 rounded-full border border-border bg-muted/40 p-0.5"
+					role="group"
+					aria-label="Source text"
+				>
+					<button
+						type="button"
+						aria-pressed={textSource === 'delivered'}
+						onclick={() => selectTextSource('delivered')}
+						class={textSource === 'delivered'
+							? 'rounded-full bg-background px-2.5 py-0.5 text-xs font-medium text-foreground shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+							: 'rounded-full px-2.5 py-0.5 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'}
+					>
+						Transformed
+					</button>
+					<button
+						type="button"
+						aria-pressed={textSource === 'raw'}
+						onclick={() => selectTextSource('raw')}
+						class={textSource === 'raw'
+							? 'rounded-full bg-background px-2.5 py-0.5 text-xs font-medium text-foreground shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+							: 'rounded-full px-2.5 py-0.5 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'}
+					>
+						Raw Transcript
+					</button>
+				</div>
+			{/if}
 		</div>
 
 		<form class="space-y-4 text-sm" onsubmit={submit}>
 			{#if mode === 'text'}
-				{#if snapshot?.deliveredText}
+				{#if isHydratingFallback}
+					<div class="flex items-center gap-2 py-4 text-xs text-muted-foreground">
+						<Spinner class="size-3.5" />
+						<span>Loading recent dictation...</span>
+					</div>
+				{:else if baseText}
 					<label class="grid gap-1.5">
 						<span>Correct the misheard word(s) and press Ctrl+Enter</span>
 						<textarea
 							data-no-translate
 							rows="4"
-							class="border-input bg-background min-h-24 w-full rounded-md border px-3 py-2 text-sm shadow-xs focus-visible:outline-none"
+							class="border-input bg-background min-h-24 w-full rounded-md border px-3 py-2 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 							bind:value={editedText}
+							oninput={() => (hasUserInteracted = true)}
 							onkeydown={handleTextareaKeydown}
 						></textarea>
 					</label>
 				{:else}
 					<p class="text-muted-foreground">
-						No recent dictation recorded in this session. Use Direct Pair to add
-						a mishearing.
+						No dictation history found yet. Use Direct Pair to add a mishearing.
 					</p>
 				{/if}
 			{:else}
@@ -193,6 +391,7 @@
 						<Input
 							required
 							bind:value={pairWrong}
+							oninput={() => (hasUserInteracted = true)}
 							placeholder="e.g. 威斯普林"
 						/>
 					</label>
@@ -201,6 +400,7 @@
 						<Input
 							required
 							bind:value={pairRight}
+							oninput={() => (hasUserInteracted = true)}
 							placeholder="e.g. Whispering"
 						/>
 					</label>
@@ -254,9 +454,9 @@
 				<Button
 					type="submit"
 					disabled={saving ||
+						isHydratingFallback ||
 						(mode === 'text'
-							? !snapshot?.deliveredText ||
-								editedText === snapshot.deliveredText
+							? !baseText || editedText === baseText
 							: !pairWrong.trim() || !pairRight.trim())}
 				>
 					Learn correction

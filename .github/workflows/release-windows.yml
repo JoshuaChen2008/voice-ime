@@ -309,7 +309,7 @@ jobs:
         if: steps.meta.outputs.skip_build != 'true'
         # Keep tauri-apps/tauri-action@v0 (node24, supports nested _epicenter projectPath without @v1 gitignore trap).
         # With @tauri-apps/cli >= 2.10.1, empty TAURI_SIGNING_PRIVATE_KEY_PASSWORD works cleanly for passwordless keys.
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}

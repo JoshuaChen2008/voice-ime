@@ -6,9 +6,13 @@
 
 	let {
 		events = [],
+		editableEntryIds,
+		onEditEntry,
 		onBlockEntry,
 	}: {
 		events?: LearningEvent[];
+		editableEntryIds?: ReadonlySet<string>;
+		onEditEntry?: (entryId: string) => void;
 		onBlockEntry?: (entryId: string) => void;
 	} = $props();
 
@@ -87,6 +91,15 @@
 						</div>
 						<div class="flex items-center gap-1">
 							{#if !ev.reverted}
+								{#if ev.entryId && onEditEntry && (!editableEntryIds || editableEntryIds.has(ev.entryId))}
+									<Button
+										size="sm"
+										variant="ghost"
+										onclick={() => ev.entryId && onEditEntry(ev.entryId)}
+									>
+										Edit
+									</Button>
+								{/if}
 								<Button
 									size="sm"
 									variant="ghost"
@@ -95,7 +108,7 @@
 								>
 									Revert
 								</Button>
-								{#if ev.entryId && ev.kind !== 'rejection' && onBlockEntry}
+								{#if ev.entryId && ev.kind !== 'rejection' && onBlockEntry && (!editableEntryIds || editableEntryIds.has(ev.entryId))}
 									<Button
 										size="sm"
 										variant="ghost"

@@ -8,6 +8,7 @@
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import ChevronUpIcon from '@lucide/svelte/icons/chevron-up';
 	import PauseIcon from '@lucide/svelte/icons/pause';
+	import PencilIcon from '@lucide/svelte/icons/pencil';
 	import PinIcon from '@lucide/svelte/icons/pin';
 	import PlayIcon from '@lucide/svelte/icons/play';
 	import PlusIcon from '@lucide/svelte/icons/plus';
@@ -59,6 +60,7 @@
 	const hasAutoApply = $derived(autoApplyCount > 0);
 	const stale = $derived(staleCount > 0);
 	const byTerm = $derived(new Map(entries.map((e) => [normalize(e.term), e])));
+	const entryIds = $derived(new Set(entries.map((e) => e.id)));
 
 	let search = $state('');
 	let searchOpen = $state(false);
@@ -242,6 +244,10 @@
 		const entry = entries.find((e) => e.id === entryId);
 		if (entry) remove(entry);
 	}
+
+	function editById(entryId: string) {
+		if (entryIds.has(entryId)) editingId = entryId;
+	}
 </script>
 
 <svelte:head><title>Dictionary - voice-ime</title></svelte:head>
@@ -267,6 +273,16 @@
 						>
 							{term}
 						</button>
+						<Button
+							type="button"
+							size="icon-xs"
+							variant="ghost"
+							aria-label="Edit term"
+							title="Edit term"
+							onclick={() => (editingId = entry.id)}
+						>
+							<PencilIcon class="size-3" />
+						</Button>
 						{#if entry.enabled}
 							<Button
 								type="button"
@@ -325,7 +341,7 @@
 				{/if}
 			</div>
 			<p class="text-xs text-muted-foreground">
-				Click a term to edit; hover for quick actions.
+				Click a term to edit; hover to edit, disable, pin or delete.
 			</p>
 		</div>
 
@@ -523,6 +539,8 @@
 
 		<LearningActivityStrip
 			events={learningEvents}
+			editableEntryIds={entryIds}
+			onEditEntry={editById}
 			onBlockEntry={blockById}
 		/>
 
@@ -674,8 +692,9 @@
 						<!-- Primary Interactive Surface: click to open Edit Modal -->
 						<button
 							type="button"
+							title="Edit term"
 							onclick={() => (editingId = entry.id)}
-							class="flex h-[43px] w-full cursor-pointer items-center justify-between gap-2 pl-3.5 pr-3 text-left transition-[padding] duration-100 group-hover/tile:pr-[92px] group-focus-within/tile:pr-[92px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+							class="flex h-[43px] w-full cursor-pointer items-center justify-between gap-2 pl-3.5 pr-3 text-left transition-[padding] duration-100 group-hover/tile:pr-[120px] group-focus-within/tile:pr-[120px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
 						>
 							<span
 								data-no-translate
@@ -720,6 +739,16 @@
 						>
 							<button
 								type="button"
+								title="Edit term"
+								aria-label="Edit term"
+								onclick={() => (editingId = entry.id)}
+								class="inline-flex size-6 items-center justify-center rounded-md border border-border/80 bg-[var(--voice-card-bright)] text-muted-foreground shadow-2xs transition-colors hover:border-foreground/25 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+							>
+								<PencilIcon class="size-3" />
+							</button>
+
+							<button
+								type="button"
 								title={entry.enabled ? 'Disable term' : 'Enable term'}
 								aria-label={entry.enabled ? 'Disable term' : 'Enable term'}
 								onclick={() => change(api.toggleEntry.execute(entry.id))}
@@ -736,7 +765,7 @@
 								type="button"
 								aria-pressed={entry.pinned}
 								title={entry.pinned ? 'Unpin term' : 'Pin term'}
-								aria-label="Pin term"
+								aria-label={entry.pinned ? 'Unpin term' : 'Pin term'}
 								onclick={() => change(api.togglePin.execute(entry.id))}
 								class={cn(
 									'inline-flex size-6 items-center justify-center rounded-md border border-border/80 bg-[var(--voice-card-bright)] shadow-2xs transition-colors hover:border-foreground/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',

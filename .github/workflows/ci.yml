@@ -64,7 +64,7 @@ jobs:
           bun-version-file: "_epicenter/package.json"
 
       - name: Cache Bun packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('_epicenter/bun.lock') }}
